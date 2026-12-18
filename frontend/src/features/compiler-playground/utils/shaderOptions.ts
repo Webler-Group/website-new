@@ -135,7 +135,7 @@ export function parseShaderOptions(source: string): ShaderOptions {
     }
     consume();
 
-    const values: Record<string, string | number | boolean | null> = {};
+    const values: Record<string, string | number | boolean | null> = Object.create(null);
 
     while (!isPunctuation("}")) {
         const keyToken = consume();
