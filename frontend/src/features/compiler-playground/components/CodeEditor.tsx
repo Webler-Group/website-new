@@ -10,6 +10,7 @@ import "ace-builds/src-noconflict/mode-html";
 import "ace-builds/src-noconflict/mode-css";
 import "ace-builds/src-noconflict/mode-javascript";
 import "ace-builds/src-noconflict/mode-json";
+import "../utils/wgslAceMode";
 
 import "ace-builds/src-noconflict/mode-c_cpp";
 import "ace-builds/src-noconflict/mode-python";
@@ -41,6 +42,7 @@ const compilerLangToAceMode = (lang: CompilerLanguagesEnum | "html" | "css" | "j
     switch (lang) {
         case "web":
         case "html":       return "html";
+        case "shader":     return "wgsl";
         case "css":        return "css";
         case "javascript":
         case "nodejs":     return "javascript";
