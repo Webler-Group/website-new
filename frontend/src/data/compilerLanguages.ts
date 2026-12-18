@@ -12,5 +12,6 @@ export const languagesInfo = {
     go: { displayName: "Go", shortName: "Go" },
     rust: { displayName: "Rust", shortName: "Rust" },
     ruby: { displayName: "Ruby", shortName: "Ruby" },
-    lua: { displayName: "Lua", shortName: "Lua" }
+    lua: { displayName: "Lua", shortName: "Lua" },
+    shader: { displayName: "WGSL Shader", shortName: "WGSL" }
 };
