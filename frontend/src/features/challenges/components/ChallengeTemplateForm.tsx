@@ -3,6 +3,7 @@ import { Dispatch, SetStateAction } from "react";
 import { FaPlus, FaTrash } from "react-icons/fa";
 import { ChallengeTemplate } from "../types";
 import { languagesInfo } from "../../../data/compilerLanguages";
+import CompilerLanguagesEnum from "@shared/data/CompilerLanguagesEnum";
 
 interface IChallengeLangFormProps {
   languages: ChallengeTemplate[];
@@ -41,7 +42,7 @@ const ChallengeTemplateForm = ({ languages, setLanguages }: IChallengeLangFormPr
                 }
               >
                 <option value="" disabled>Choose language...</option>
-                {Object.entries(languagesInfo).filter(([key]) => key !== "web").map(([key, info]) => (
+                {Object.entries(languagesInfo).filter(([key]) => key !== "web" && key !== CompilerLanguagesEnum.SHADER).map(([key, info]) => (
                   <option
                     key={key}
                     value={key}
