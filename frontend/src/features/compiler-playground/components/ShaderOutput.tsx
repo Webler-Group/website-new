@@ -16,7 +16,9 @@ const createShaderDocument = (source: string, optionsSource: string) => {
 <html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>WGSL Shader</title></head>
 <body>
-    <canvas id="shader-canvas" aria-label="WebGPU shader output"></canvas>
+    <main id="shader-stage">
+        <canvas id="shader-canvas" aria-label="WebGPU shader output"></canvas>
+    </main>
     <div id="shader-status" role="status">Initializing WebGPU…</div>
     <pre id="shader-error" role="alert" hidden></pre>
 </body>
@@ -29,6 +31,20 @@ html, body {
     margin: 0;
     overflow: hidden;
     background: #090d13;
+}
+body {
+    display: grid;
+    place-items: center;
+}
+#shader-stage {
+    width: min(84vw, 960px);
+    aspect-ratio: 16 / 10;
+    max-height: 72vh;
+    overflow: hidden;
+    border: 1px solid rgb(148 163 184 / 20%);
+    border-radius: 14px;
+    background: #101827;
+    box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
 }
 #shader-canvas {
     display: block;
@@ -88,6 +104,8 @@ html, body {
     const canvas = document.getElementById("shader-canvas");
     const status = document.getElementById("shader-status");
     const errorElement = document.getElementById("shader-error");
+    // requestAnimationFrame timestamps and performance.now() share the same time origin.
+    const shaderStartTime = performance.now();
 
     function showError(message) {
         status.textContent = "Shader could not be rendered.";
@@ -126,8 +144,12 @@ html, body {
         }
 
         device = await adapter.requestDevice();
+        let frame = 0;
+        let disposed = false;
         device.lost.then(info => {
             if (info.reason !== "destroyed") {
+                disposed = true;
+                cancelAnimationFrame(frame);
                 showError("The WebGPU device was lost: " + (info.message || info.reason || "unknown reason"));
             }
         });
@@ -152,11 +174,23 @@ html, body {
             return;
         }
 
+        // All shader stages can read this single uniform block at group 0, binding 0.
+        const uniformBindGroupLayout = device.createBindGroupLayout({
+            entries: [{
+                binding: 0,
+                visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+                buffer: { type: "uniform" }
+            }]
+        });
+        const pipelineLayout = device.createPipelineLayout({
+            bindGroupLayouts: [uniformBindGroupLayout]
+        });
+
         device.pushErrorScope("validation");
         let pipeline;
         try {
             pipeline = await device.createRenderPipelineAsync({
-                layout: "auto",
+                layout: pipelineLayout,
                 vertex: { module: shaderModule, entryPoint: "vs_main" },
                 fragment: {
                     module: shaderModule,
@@ -170,13 +204,22 @@ html, body {
             if (validationError) throw new Error(validationError.message);
         }
 
-        let frame = 0;
-        let disposed = false;
-        const draw = () => {
+        // WGSL uniform structs have a 16-byte-aligned size in the uniform address space.
+        // The fourth float is padding after the three public values.
+        const uniformBuffer = device.createBuffer({
+            size: 16,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
+        const uniformBindGroup = device.createBindGroup({
+            layout: uniformBindGroupLayout,
+            entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
+        });
+        const uniformData = new Float32Array(4);
+
+        const draw = (timestamp) => {
             if (disposed) return;
-            cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => {
-                if (disposed) return;
+
+            try {
                 const rect = canvas.getBoundingClientRect();
                 const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
                 const width = Math.max(1, Math.round(rect.width * pixelRatio));
@@ -186,41 +229,47 @@ html, body {
                     canvas.height = height;
                 }
 
-                try {
-                    const encoder = device.createCommandEncoder();
-                    const pass = encoder.beginRenderPass({
-                        colorAttachments: [{
-                            view: context.getCurrentTexture().createView(),
-                            clearValue: { r: 0.035, g: 0.045, b: 0.06, a: 1 },
-                            loadOp: "clear",
-                            storeOp: "store"
-                        }]
-                    });
-                    pass.setPipeline(pipeline);
-                    pass.draw(options.draw_count);
-                    pass.end();
-                    device.queue.submit([encoder.finish()]);
-                    status.textContent = "Rendered " + options.draw_count + " vertices using " + options.draw_mode + ".";
-                } catch (error) {
-                    showError(error instanceof Error ? error.message : String(error));
-                }
-            });
+                // width and height are drawing-buffer dimensions in physical pixels.
+                uniformData[0] = timestamp - shaderStartTime;
+                uniformData[1] = canvas.width;
+                uniformData[2] = canvas.height;
+                device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+
+                const encoder = device.createCommandEncoder();
+                const pass = encoder.beginRenderPass({
+                    colorAttachments: [{
+                        view: context.getCurrentTexture().createView(),
+                        clearValue: { r: 0.035, g: 0.045, b: 0.06, a: 1 },
+                        loadOp: "clear",
+                        storeOp: "store"
+                    }]
+                });
+                pass.setPipeline(pipeline);
+                pass.setBindGroup(0, uniformBindGroup);
+                pass.draw(options.draw_count);
+                pass.end();
+                device.queue.submit([encoder.finish()]);
+            } catch (error) {
+                disposed = true;
+                showError(error instanceof Error ? error.message : String(error));
+                return;
+            }
+
+            frame = requestAnimationFrame(draw);
         };
 
-        const observer = new ResizeObserver(draw);
-        observer.observe(canvas);
-        window.addEventListener("resize", draw);
+        status.textContent = "Rendering animated shader…";
         window.addEventListener("beforeunload", () => {
             disposed = true;
             cancelAnimationFrame(frame);
-            observer.disconnect();
+            uniformBuffer.destroy();
             device.destroy();
         }, { once: true });
         device.addEventListener("uncapturederror", event => {
             showError(event.error && event.error.message ? event.error.message : "An uncaptured WebGPU error occurred.");
         });
 
-        draw();
+        frame = requestAnimationFrame(draw);
     } catch (error) {
         if (device) device.destroy();
         showError(error instanceof Error ? error.message : String(error));

@@ -121,7 +121,18 @@ console.log(message);
     },
     {
         language: "shader",
-        source: `@vertex
+        source: `struct ShaderUniforms {
+    // Milliseconds elapsed since this shader preview started.
+    time: f32,
+    // Canvas drawing-buffer dimensions in physical pixels.
+    width: f32,
+    height: f32,
+};
+
+@group(0) @binding(0)
+var<uniform> uniforms: ShaderUniforms;
+
+@vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
     var positions = array<vec2<f32>, 4>(
         vec2<f32>(-0.8, -0.8),
@@ -133,8 +144,27 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<
 }
 
 @fragment
-fn fs_main() -> @location(0) vec4<f32> {
-    return vec4<f32>(0.18, 0.58, 0.92, 1.0);
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(uniforms.width, uniforms.height);
+    let uv = position.xy / size;
+
+    // Correct for the canvas aspect ratio before calculating radial patterns.
+    let p = (uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(uniforms.width / uniforms.height, 1.0);
+    let radius = length(p);
+    let elapsed = uniforms.time * 0.001;
+
+    let flow = sin(p.x * 8.0 + sin(p.y * 6.0 + elapsed) * 1.5 - elapsed * 1.7);
+    let rings = 0.5 + 0.5 * sin(radius * 34.0 - elapsed * 2.4 + flow * 1.4);
+    let shimmer = 0.5 + 0.5 * sin((p.x - p.y) * 20.0 + elapsed * 1.2);
+    let glow = exp(-radius * 3.2);
+
+    let deep = vec3<f32>(0.025, 0.045, 0.13);
+    let aurora = vec3<f32>(0.12, 0.62, 0.78);
+    let color = mix(deep, aurora, rings) +
+        glow * vec3<f32>(0.22, 0.12, 0.30) +
+        shimmer * vec3<f32>(0.035, 0.025, 0.08);
+
+    return vec4<f32>(color, 1.0);
 }
 `,
         cssSource: `{
