@@ -16,9 +16,7 @@ const createShaderDocument = (source: string, optionsSource: string) => {
 <html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>WGSL Shader</title></head>
 <body>
-    <main id="shader-stage">
-        <canvas id="shader-canvas" aria-label="WebGPU shader output"></canvas>
-    </main>
+    <canvas id="shader-canvas" aria-label="WebGPU shader output"></canvas>
     <div id="shader-status" role="status">Initializing WebGPU…</div>
     <pre id="shader-error" role="alert" hidden></pre>
 </body>
@@ -31,20 +29,6 @@ html, body {
     margin: 0;
     overflow: hidden;
     background: #090d13;
-}
-body {
-    display: grid;
-    place-items: center;
-}
-#shader-stage {
-    width: min(84vw, 960px);
-    aspect-ratio: 16 / 10;
-    max-height: 72vh;
-    overflow: hidden;
-    border: 1px solid rgb(148 163 184 / 20%);
-    border-radius: 14px;
-    background: #101827;
-    box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
 }
 #shader-canvas {
     display: block;
