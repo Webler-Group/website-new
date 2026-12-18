@@ -22,6 +22,7 @@ import "ace-builds/src-noconflict/mode-kotlin";
 import "ace-builds/src-noconflict/mode-typescript";
 
 import WebOutput from "./WebOutput";
+import ShaderOutput from "./ShaderOutput";
 import useTab from "../hooks/useTab";
 import CompileOutput from "./CompileOutput";
 import MarkdownRenderer from "../../../components/MarkdownRenderer";
@@ -145,6 +146,8 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
         map.set("html",       { value: source, setValue: setSource });
         map.set("css",        { value: css,    setValue: setCss });
         map.set("javascript", { value: js,     setValue: setJs });
+        map.set("options",    { value: css,    setValue: setCss });
+        map.set("shader",     { value: source, setValue: setSource });
         return map;
     }, [source, setSource, css, setCss, js, setJs]);
 
@@ -152,6 +155,9 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
         if (code.language === "web") {
             setEditorTabs(["html", "css", "javascript"]);
             setActiveKey("html");
+        } else if (code.language === "shader") {
+            setEditorTabs(["options", "shader"]);
+            setActiveKey("options");
         } else {
             setEditorTabs([code.language]);
             setActiveKey(code.language);
@@ -219,10 +225,13 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
 
     const renderAce = useCallback(
         (lang: string) => {
-            const isWeb = code.language === "web";
-            const entry = isWeb
+            const usesMultipleSources = code.language === "web" || code.language === "shader";
+            const entry = usesMultipleSources
                 ? editorByLang.get(lang)
                 : { value: source, setValue: setSource };
+            const aceMode = lang === "options"
+                ? "javascript"
+                : compilerLangToAceMode(lang as any);
 
             const value    = entry?.value    ?? "";
             const setValue = entry?.setValue ?? (() => {});
@@ -230,7 +239,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
             return (
                 <AceEditor
                     ref={(el) => { aceRefs.current[lang] = el; }}
-                    mode={compilerLangToAceMode(lang as any)}
+                    mode={aceMode}
                     theme="tomorrow_night"
                     value={value}
                     onChange={(v) => setValue(v)}
@@ -316,6 +325,12 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
                                 hideConosole={hideConsole}
                                 setLogsCount={setLogsCount}
                                 onLocationClick={goToJsLine}
+                            />
+                        ) : code.language === "shader" ? (
+                            <ShaderOutput
+                                source={source}
+                                optionsSource={css}
+                                tabOpen={tabOpen}
                             />
                         ) : (
                             <CompileOutput
