@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { compilerLanguageSchema, countPerPageSchema, filterSchema, idSchema, multerFileSchema, pageSchema, questionTitleSchema, tagNameSchema } from "./commonSchema";
 import ChallengeDifficultyEnum from "../shared/data/ChallengeDifficultyEnum";
+import CompilerLanguagesEnum from "../shared/data/CompilerLanguagesEnum";
 
 export const challengeDescriptionSchema = z.string().min(1, "Description is required").max(8192, "Description cannot exceed 8192 characters");
 
@@ -12,8 +13,13 @@ const testCaseSchema = z.object({
   isHidden: z.boolean(),
 });
 
+const challengeCompilerLanguageSchema = compilerLanguageSchema.refine(
+  language => language !== CompilerLanguagesEnum.SHADER,
+  "Shader is not supported as a challenge language"
+);
+
 const templateSchema = z.object({
-  name: compilerLanguageSchema,
+  name: challengeCompilerLanguageSchema,
   source: z.string().min(1, "Template source is required"),
 });
 
