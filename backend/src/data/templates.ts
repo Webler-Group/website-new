@@ -118,7 +118,7 @@ console.log(message);
 }
 `,
         cssSource: "", jsSource: ""
-    }
+    },
     {
         language: "shader",
         source: `@vertex
@@ -143,4 +143,7 @@ fn fs_main() -> @location(0) vec4<f32> {
 }`,
         jsSource: ""
     }
-\n];\n\nexport default templates;
+
+];
+
+export default templates;
