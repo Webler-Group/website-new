@@ -187,12 +187,16 @@ export function parseShaderOptions(source: string): ShaderOptions {
         }
     }
 
-    const drawCount = values.draw_count ?? DEFAULT_SHADER_OPTIONS.draw_count;
+    const drawCount = Object.prototype.hasOwnProperty.call(values, "draw_count")
+        ? values.draw_count
+        : DEFAULT_SHADER_OPTIONS.draw_count;
     if (typeof drawCount !== "number" || !Number.isSafeInteger(drawCount) || drawCount < 0 || drawCount > 1_000_000) {
         throw new Error("draw_count must be an integer between 0 and 1,000,000.");
     }
 
-    const drawMode = values.draw_mode ?? DEFAULT_SHADER_OPTIONS.draw_mode;
+    const drawMode = Object.prototype.hasOwnProperty.call(values, "draw_mode")
+        ? values.draw_mode
+        : DEFAULT_SHADER_OPTIONS.draw_mode;
     if (typeof drawMode !== "string" || !DRAW_MODES.includes(drawMode as ShaderDrawMode)) {
         throw new Error(`draw_mode must be one of: ${DRAW_MODES.join(", ")}.`);
     }
