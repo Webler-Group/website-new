@@ -292,7 +292,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
                         <Tab
                             key={lang}
                             eventKey={lang}
-                            title={lang}
+                            title={lang === "options" ? "Options" : lang === "shader" ? "WGSL Module" : lang}
                         className="wb-compiler-playground-editor-tab"
                             onEntered={() => revealPendingLine(lang)}
                         >
