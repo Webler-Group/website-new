@@ -122,14 +122,10 @@ console.log(message);
     {
         language: "shader",
         source: `struct ShaderUniforms {
-    // Elapsed playback time in seconds since this preview started.
-    time: f32,
-    // Canvas resolution in pixels: width, height, and width / height aspect ratio.
-    resolution: vec3<f32>,
-    // Pixel coordinates: xy is current while left mouse is down (-1,-1 otherwise); zw is the last click.
-    mouse: vec4<f32>,
-    // Zero-based shader playback frame, incremented once per rendered frame.
-    frame: u32,
+    time: f32, // Elapsed playback time in seconds.
+    resolution: vec3<f32>, // Canvas width, height, and aspect ratio.
+    mouse: vec4<f32>, // xy: cursor while LMB is held; zw: last click, in pixels.
+    frame: u32, // Zero-based playback frame.
 };
 
 @group(0) @binding(0)
