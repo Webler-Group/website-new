@@ -129,6 +129,7 @@ html, body {
 
         device = await adapter.requestDevice();
         let frame = 0;
+        let playbackFrame = 0;
         let disposed = false;
         device.lost.then(info => {
             if (info.reason !== "destroyed") {
@@ -188,17 +189,75 @@ html, body {
             if (validationError) throw new Error(validationError.message);
         }
 
-        // WGSL uniform structs have a 16-byte-aligned size in the uniform address space.
-        // The fourth float is padding after the three public values.
+        // WGSL layout: time at byte 0, resolution at 16, mouse at 32, and frame at 48.
+        // The struct is rounded up to 64 bytes to satisfy uniform-buffer alignment.
         const uniformBuffer = device.createBuffer({
-            size: 16,
+            size: 64,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
         const uniformBindGroup = device.createBindGroup({
             layout: uniformBindGroupLayout,
             entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
         });
-        const uniformData = new Float32Array(4);
+        const uniformData = new ArrayBuffer(64);
+        const uniformFloats = new Float32Array(uniformData);
+        const uniformUint32 = new Uint32Array(uniformData);
+
+        const mouse = {
+            isDown: false,
+            pointerId: null,
+            x: -1,
+            y: -1,
+            clickX: -1,
+            clickY: -1
+        };
+
+        // Mouse coordinates use canvas drawing-buffer pixels, matching resolution and @builtin(position).
+        function updateMousePosition(event) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / Math.max(rect.width, 1);
+            const scaleY = canvas.height / Math.max(rect.height, 1);
+            mouse.x = Math.min(Math.max((event.clientX - rect.left) * scaleX, 0), canvas.width);
+            mouse.y = Math.min(Math.max((event.clientY - rect.top) * scaleY, 0), canvas.height);
+        }
+
+        function handlePointerDown(event) {
+            if (event.pointerType !== "mouse" || event.button !== 0) return;
+            mouse.isDown = true;
+            mouse.pointerId = event.pointerId;
+            updateMousePosition(event);
+            mouse.clickX = mouse.x;
+            mouse.clickY = mouse.y;
+            try {
+                canvas.setPointerCapture(event.pointerId);
+            } catch {
+                // Pointer capture may be unavailable if the pointer has already left the canvas.
+            }
+        }
+
+        function handlePointerMove(event) {
+            if (!mouse.isDown || event.pointerId !== mouse.pointerId) return;
+            updateMousePosition(event);
+        }
+
+        function handlePointerUp(event) {
+            if (event.pointerId !== mouse.pointerId) return;
+            updateMousePosition(event);
+            mouse.isDown = false;
+            mouse.pointerId = null;
+        }
+
+        function handleLostPointerCapture(event) {
+            if (event.pointerId !== mouse.pointerId) return;
+            mouse.isDown = false;
+            mouse.pointerId = null;
+        }
+
+        canvas.addEventListener("pointerdown", handlePointerDown);
+        canvas.addEventListener("pointermove", handlePointerMove);
+        canvas.addEventListener("pointerup", handlePointerUp);
+        canvas.addEventListener("pointercancel", handlePointerUp);
+        canvas.addEventListener("lostpointercapture", handleLostPointerCapture);
 
         const draw = (timestamp) => {
             if (disposed) return;
@@ -213,10 +272,16 @@ html, body {
                     canvas.height = height;
                 }
 
-                // width and height are drawing-buffer dimensions in physical pixels.
-                uniformData[0] = timestamp - shaderStartTime;
-                uniformData[1] = canvas.width;
-                uniformData[2] = canvas.height;
+                // Populate the shared WGSL uniform struct in its explicitly aligned byte layout.
+                uniformFloats[0] = (timestamp - shaderStartTime) / 1000;
+                uniformFloats[4] = canvas.width;
+                uniformFloats[5] = canvas.height;
+                uniformFloats[6] = canvas.width / canvas.height;
+                uniformFloats[8] = mouse.isDown ? mouse.x : -1;
+                uniformFloats[9] = mouse.isDown ? mouse.y : -1;
+                uniformFloats[10] = mouse.clickX;
+                uniformFloats[11] = mouse.clickY;
+                uniformUint32[12] = playbackFrame;
                 device.queue.writeBuffer(uniformBuffer, 0, uniformData);
 
                 const encoder = device.createCommandEncoder();
@@ -233,6 +298,7 @@ html, body {
                 pass.draw(options.draw_count);
                 pass.end();
                 device.queue.submit([encoder.finish()]);
+                playbackFrame = (playbackFrame + 1) >>> 0;
             } catch (error) {
                 disposed = true;
                 showError(error instanceof Error ? error.message : String(error));
@@ -246,6 +312,11 @@ html, body {
         window.addEventListener("beforeunload", () => {
             disposed = true;
             cancelAnimationFrame(frame);
+            canvas.removeEventListener("pointerdown", handlePointerDown);
+            canvas.removeEventListener("pointermove", handlePointerMove);
+            canvas.removeEventListener("pointerup", handlePointerUp);
+            canvas.removeEventListener("pointercancel", handlePointerUp);
+            canvas.removeEventListener("lostpointercapture", handleLostPointerCapture);
             uniformBuffer.destroy();
             device.destroy();
         }, { once: true });
