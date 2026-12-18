@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo } from "react";
+import WebOutput from "./WebOutput";
 import { parseShaderOptions } from "../utils/shaderOptions";
 
 interface ShaderOutputProps {
@@ -7,198 +8,244 @@ interface ShaderOutputProps {
     tabOpen: boolean;
 }
 
-const formatCompilationErrors = (messages: any[]) =>
-    messages
-        .filter(message => message.type === "error")
-        .map(message => {
-            const location = message.lineNum
-                ? `Line ${message.lineNum}${message.linePos ? `:${message.linePos}` : ""}: `
-                : "";
-            return location + message.message;
-        })
-        .join("\n");
+const escapeScriptValue = (value: string) =>
+    JSON.stringify(value).replace(/</g, "\\u003c");
+
+const createShaderDocument = (source: string, optionsSource: string) => {
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>WGSL Shader</title></head>
+<body>
+    <canvas id="shader-canvas" aria-label="WebGPU shader output"></canvas>
+    <div id="shader-status" role="status">Initializing WebGPU…</div>
+    <pre id="shader-error" role="alert" hidden></pre>
+</body>
+</html>`;
+
+    const css = `
+html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: #090d13;
+}
+#shader-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+#shader-status {
+    position: fixed;
+    right: 12px;
+    bottom: 10px;
+    max-width: calc(100% - 24px);
+    padding: 5px 9px;
+    border-radius: 5px;
+    color: #d7e1ed;
+    background: rgb(0 0 0 / 55%);
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    pointer-events: none;
+}
+#shader-error {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    max-height: 45%;
+    overflow: auto;
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid rgb(248 113 113 / 45%);
+    border-radius: 6px;
+    color: #fecaca;
+    background: rgb(65 20 24 / 92%);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}`;
+
+    let options;
+    try {
+        options = parseShaderOptions(optionsSource);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const script = `
+(() => {
+    document.getElementById("shader-status").textContent = "Shader options are invalid.";
+    const errorElement = document.getElementById("shader-error");
+    errorElement.textContent = ${escapeScriptValue(message)};
+    errorElement.hidden = false;
+})();
+`;
+        return { html, css, js: script };
+    }
+
+    const script = `
+(async () => {
+    const shaderSource = ${escapeScriptValue(source)};
+    const options = ${JSON.stringify(options)};
+    const canvas = document.getElementById("shader-canvas");
+    const status = document.getElementById("shader-status");
+    const errorElement = document.getElementById("shader-error");
+
+    function showError(message) {
+        status.textContent = "Shader could not be rendered.";
+        errorElement.textContent = String(message);
+        errorElement.hidden = false;
+    }
+
+    function compilationErrors(messages) {
+        return messages
+            .filter(message => message.type === "error")
+            .map(message => {
+                const location = message.lineNum
+                    ? "Line " + message.lineNum + (message.linePos ? ":" + message.linePos : "") + ": "
+                    : "";
+                return location + message.message;
+            })
+            .join("\\n");
+    }
+
+    if (!shaderSource.trim()) {
+        showError("The WGSL shader module is empty.");
+        return;
+    }
+
+    if (!navigator.gpu) {
+        showError("WebGPU is not available in this browser. Use a browser with WebGPU enabled and open the site in a secure context (HTTPS or localhost).");
+        return;
+    }
+
+    let device;
+    try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) {
+            showError("WebGPU could not obtain a GPU adapter.");
+            return;
+        }
+
+        device = await adapter.requestDevice();
+        device.lost.then(info => {
+            if (info.reason !== "destroyed") {
+                showError("The WebGPU device was lost: " + (info.message || info.reason || "unknown reason"));
+            }
+        });
+
+        const context = canvas.getContext("webgpu");
+        if (!context) {
+            showError("This browser does not provide a WebGPU canvas context.");
+            device.destroy();
+            return;
+        }
+
+        const format = navigator.gpu.getPreferredCanvasFormat();
+        context.configure({ device, format, alphaMode: "opaque" });
+
+        status.textContent = "Compiling WGSL…";
+        const shaderModule = device.createShaderModule({ code: shaderSource });
+        const info = await shaderModule.getCompilationInfo();
+        const errors = compilationErrors(info.messages || []);
+        if (errors) {
+            showError(errors);
+            device.destroy();
+            return;
+        }
+
+        device.pushErrorScope("validation");
+        let pipeline;
+        try {
+            pipeline = await device.createRenderPipelineAsync({
+                layout: "auto",
+                vertex: { module: shaderModule, entryPoint: "vs_main" },
+                fragment: {
+                    module: shaderModule,
+                    entryPoint: "fs_main",
+                    targets: [{ format }]
+                },
+                primitive: { topology: options.draw_mode }
+            });
+        } finally {
+            const validationError = await device.popErrorScope();
+            if (validationError) throw new Error(validationError.message);
+        }
+
+        let frame = 0;
+        let disposed = false;
+        const draw = () => {
+            if (disposed) return;
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+                if (disposed) return;
+                const rect = canvas.getBoundingClientRect();
+                const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+                const width = Math.max(1, Math.round(rect.width * pixelRatio));
+                const height = Math.max(1, Math.round(rect.height * pixelRatio));
+                if (canvas.width !== width || canvas.height !== height) {
+                    canvas.width = width;
+                    canvas.height = height;
+                }
+
+                try {
+                    const encoder = device.createCommandEncoder();
+                    const pass = encoder.beginRenderPass({
+                        colorAttachments: [{
+                            view: context.getCurrentTexture().createView(),
+                            clearValue: { r: 0.035, g: 0.045, b: 0.06, a: 1 },
+                            loadOp: "clear",
+                            storeOp: "store"
+                        }]
+                    });
+                    pass.setPipeline(pipeline);
+                    pass.draw(options.draw_count);
+                    pass.end();
+                    device.queue.submit([encoder.finish()]);
+                    status.textContent = "Rendered " + options.draw_count + " vertices using " + options.draw_mode + ".";
+                } catch (error) {
+                    showError(error instanceof Error ? error.message : String(error));
+                }
+            });
+        };
+
+        const observer = new ResizeObserver(draw);
+        observer.observe(canvas);
+        window.addEventListener("resize", draw);
+        window.addEventListener("beforeunload", () => {
+            disposed = true;
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+            device.destroy();
+        }, { once: true });
+        device.addEventListener("uncapturederror", event => {
+            showError(event.error && event.error.message ? event.error.message : "An uncaptured WebGPU error occurred.");
+        });
+
+        draw();
+    } catch (error) {
+        if (device) device.destroy();
+        showError(error instanceof Error ? error.message : String(error));
+    }
+})();
+`;
+
+    return { html, css, js: script };
+};
 
 const ShaderOutput = ({ source, optionsSource, tabOpen }: ShaderOutputProps) => {
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [status, setStatus] = useState("Open the output tab to render this shader.");
+    const document = useMemo(
+        () => createShaderDocument(source, optionsSource),
+        [source, optionsSource]
+    );
 
-    useEffect(() => {
-        if (!tabOpen) return;
-
-        let disposed = false;
-        let device: any = null;
-        let observer: ResizeObserver | null = null;
-        let drawFrame = 0;
-
-        const setFailure = (message: string) => {
-            if (disposed) return;
-            setError(message);
-            setStatus("Shader could not be rendered.");
-        };
-
-        const render = async () => {
-            setError(null);
-            setStatus("Initializing WebGPU…");
-
-            let options;
-            try {
-                options = parseShaderOptions(optionsSource);
-            } catch (parseError) {
-                setFailure(parseError instanceof Error ? parseError.message : String(parseError));
-                return;
-            }
-
-            const gpu = (navigator as Navigator & { gpu?: any }).gpu;
-            if (!gpu) {
-                setFailure("WebGPU is not available in this browser. Use a browser with WebGPU enabled and open the site in a secure context (HTTPS or localhost).");
-                return;
-            }
-
-            if (!source.trim()) {
-                setFailure("The WGSL shader module is empty.");
-                return;
-            }
-
-            const canvas = canvasRef.current;
-            if (!canvas) return;
-
-            try {
-                const adapter = await gpu.requestAdapter();
-                if (disposed) return;
-                if (!adapter) {
-                    setFailure("WebGPU could not obtain a GPU adapter.");
-                    return;
-                }
-
-                device = await adapter.requestDevice();
-                if (disposed) {
-                    device.destroy();
-                    return;
-                }
-
-                const context = (canvas.getContext as unknown as (type: string) => any)("webgpu");
-                if (!context) {
-                    setFailure("This browser does not provide a WebGPU canvas context.");
-                    return;
-                }
-
-                const format = gpu.getPreferredCanvasFormat();
-                context.configure({
-                    device,
-                    format,
-                    alphaMode: "opaque"
-                });
-
-                device.addEventListener?.("uncapturederror", (event: any) => {
-                    setFailure(event.error?.message ?? "An uncaptured WebGPU error occurred.");
-                });
-
-                device.lost.then((info: any) => {
-                    if (!disposed && info.reason !== "destroyed") {
-                        setFailure(`The WebGPU device was lost: ${info.message || info.reason || "unknown reason"}`);
-                    }
-                });
-
-                setStatus("Compiling WGSL…");
-                const shaderModule = device.createShaderModule({ code: source });
-                const compilationInfo = await shaderModule.getCompilationInfo();
-                if (disposed) return;
-
-                const compilationErrors = formatCompilationErrors(compilationInfo.messages ?? []);
-                if (compilationErrors) {
-                    setFailure(compilationErrors);
-                    return;
-                }
-
-                const pipeline = await device.createRenderPipelineAsync({
-                    layout: "auto",
-                    vertex: {
-                        module: shaderModule,
-                        entryPoint: "vs_main"
-                    },
-                    fragment: {
-                        module: shaderModule,
-                        entryPoint: "fs_main",
-                        targets: [{ format }]
-                    },
-                    primitive: {
-                        topology: options.draw_mode
-                    }
-                });
-                if (disposed) return;
-
-                const draw = () => {
-                    if (disposed) return;
-                    cancelAnimationFrame(drawFrame);
-                    drawFrame = requestAnimationFrame(() => {
-                        if (disposed) return;
-
-                        const rect = canvas.getBoundingClientRect();
-                        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-                        const width = Math.max(1, Math.round(rect.width * pixelRatio));
-                        const height = Math.max(1, Math.round(rect.height * pixelRatio));
-
-                        if (canvas.width !== width || canvas.height !== height) {
-                            canvas.width = width;
-                            canvas.height = height;
-                        }
-
-                        try {
-                            const encoder = device.createCommandEncoder();
-                            const pass = encoder.beginRenderPass({
-                                colorAttachments: [{
-                                    view: context.getCurrentTexture().createView(),
-                                    clearValue: { r: 0.035, g: 0.045, b: 0.06, a: 1 },
-                                    loadOp: "clear",
-                                    storeOp: "store"
-                                }]
-                            });
-                            pass.setPipeline(pipeline);
-                            pass.draw(options.draw_count);
-                            pass.end();
-                            device.queue.submit([encoder.finish()]);
-                            setStatus(`Rendered ${options.draw_count} vertices using ${options.draw_mode}.`);
-                        } catch (drawError) {
-                            setFailure(drawError instanceof Error ? drawError.message : String(drawError));
-                        }
-                    });
-                };
-
-                observer = new ResizeObserver(draw);
-                observer.observe(canvas);
-                window.addEventListener("resize", draw);
-                draw();
-
-                // The cleanup closure removes the listener before the device is destroyed.
-                cleanupRender = () => window.removeEventListener("resize", draw);
-            } catch (renderError) {
-                setFailure(renderError instanceof Error ? renderError.message : String(renderError));
-            }
-        };
-
-        let cleanupRender = () => {};
-        void render();
-
-        return () => {
-            disposed = true;
-            cancelAnimationFrame(drawFrame);
-            observer?.disconnect();
-            cleanupRender();
-            device?.destroy();
-        };
-    }, [tabOpen, source, optionsSource]);
-
+    // WebOutput owns the sandboxed iframe, console instrumentation and tab lifecycle.
+    // The shader script therefore runs in the same isolated preview environment as web code.
     return (
-        <div className="wb-compiler-playground-shader-output bg-dark">
-            <canvas ref={canvasRef} className="wb-compiler-playground-shader-canvas" aria-label="WebGPU shader output" />
-            <div className="wb-compiler-playground-shader-status" aria-live="polite">
-                <span>{status}</span>
-            </div>
-            {error && (
-                <pre className="wb-compiler-playground-shader-error" role="alert">{error}</pre>
-            )}
-        </div>
+        <WebOutput
+            source={document.html}
+            cssSource={document.css}
+            jsSource={document.js}
+            tabOpen={tabOpen}
+        />
     );
 };
 
