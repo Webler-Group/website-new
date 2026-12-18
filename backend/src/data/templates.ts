@@ -138,8 +138,8 @@ fn fs_main() -> @location(0) vec4<f32> {
 }
 `,
         cssSource: `{
-    draw_count: 4, // Number of vertices (vertex shader invocations)
-    draw_mode: 'triangle-strip' // Primitive topology
+    "draw_count": 4,
+    "draw_mode": "triangle-strip"
 }`,
         jsSource: ""
     }

@@ -9,6 +9,7 @@ import "ace-builds/src-noconflict/theme-tomorrow_night";
 import "ace-builds/src-noconflict/mode-html";
 import "ace-builds/src-noconflict/mode-css";
 import "ace-builds/src-noconflict/mode-javascript";
+import "ace-builds/src-noconflict/mode-json";
 
 import "ace-builds/src-noconflict/mode-c_cpp";
 import "ace-builds/src-noconflict/mode-python";
@@ -230,7 +231,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
                 ? editorByLang.get(lang)
                 : { value: source, setValue: setSource };
             const aceMode = lang === "options"
-                ? "javascript"
+                ? "json"
                 : compilerLangToAceMode(lang as any);
 
             const value    = entry?.value    ?? "";
