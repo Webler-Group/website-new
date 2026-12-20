@@ -185,4 +185,77 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
 ];
 
+export const wgslDevelopmentTemplate = {
+    language: "wgsl",
+    source: \`struct ShaderUniforms {
+    time: f32, // Elapsed playback time in seconds.
+    resolution: vec3<f32>, // Canvas width, height, and aspect ratio.
+    mouse: vec4<f32>, // xy: cursor while LMB is held; zw: last click, in pixels.
+    frame: u32, // Zero-based playback frame.
+};
+
+@group(0) @binding(0)
+var<uniform> u: ShaderUniforms;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
+    var positions = array<vec2<f32>, 4>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 1.0, -1.0),
+        vec2<f32>(-1.0,  1.0),
+        vec2<f32>( 1.0,  1.0)
+    );
+    return vec4<f32>(positions[vertex_index], 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = position.xy / u.resolution.xy;
+    let p = (uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(u.resolution.z, 1.0);
+    let radius = length(p);
+
+    // Time drives the flowing bands and radial waves.
+    let flow = sin(p.x * 8.0 + sin(p.y * 6.0 + u.time) * 1.5 - u.time * 1.7);
+    let rings = 0.5 + 0.5 * sin(radius * 34.0 - u.time * 2.4 + flow * 1.4);
+    let shimmer = 0.5 + 0.5 * sin((p.x - p.y) * 20.0 + u.time * 1.2);
+    let glow = exp(-radius * 3.2);
+
+    // The current pointer position is valid only while the left button is held.
+    let mouseDown = all(u.mouse.xy >= vec2<f32>(0.0));
+    let mouseUV = u.mouse.xy / u.resolution.xy;
+    let mouseDistance = length((uv - mouseUV) * vec2<f32>(u.resolution.z, 1.0));
+    let mouseGlow = select(0.0, exp(-mouseDistance * 32.0), mouseDown);
+
+    // A ring marks the last left click and animates using the frame counter.
+    let hasClick = all(u.mouse.zw >= vec2<f32>(0.0));
+    let clickUV = u.mouse.zw / u.resolution.xy;
+    let clickDistance = length((uv - clickUV) * vec2<f32>(u.resolution.z, 1.0));
+    let ringRadius = 0.025 + f32(u.frame % 90u) / 90.0 * 0.04;
+    let clickRing = select(
+        0.0,
+        (0.5 + 0.5 * sin(clickDistance * 48.0 - u.time * 3.0)) *
+            exp(-clickDistance * 3.0) *
+            (1.0 - smoothstep(0.0, 0.01, abs(clickDistance - ringRadius))),
+        hasClick
+    );
+
+    // Resolution and aspect ratio are used to keep the pattern circular.
+    let deep = vec3<f32>(0.025, 0.045, 0.13);
+    let aurora = vec3<f32>(0.12, 0.62, 0.78);
+    let color = mix(deep, aurora, rings)
+        + glow * vec3<f32>(0.22, 0.12, 0.30)
+        + shimmer * vec3<f32>(0.035, 0.025, 0.08)
+        + mouseGlow * vec3<f32>(0.9, 0.55, 0.18)
+        + clickRing * vec3<f32>(0.08, 0.32, 0.48);
+
+    return vec4<f32>(color, 1.0);
+}
+\`,
+    cssSource: \`{
+    "draw_count": 4,
+    "draw_mode": "triangle-strip"
+}\`,
+    jsSource: ""
+};
+
 export default templates;
