@@ -51,6 +51,7 @@ const getCreditsHeaders = (language: string, username: string): string[] => {
         case "csharp":
         case "java":
         case "kotlin":
+        case "wgsl":
         case "nodejs":
         case "typescript":
         case "go":

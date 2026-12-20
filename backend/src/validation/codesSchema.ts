@@ -1,4 +1,5 @@
 import { nullish, z } from "zod";
+import CompilerLanguagesEnum from "../shared/data/CompilerLanguagesEnum";
 import { idSchema, pageSchema, countPerPageSchema, searchQuerySchema, messageSchema, indexSchema, filterSchema, titleSchema, compilerLanguageSchema, voteSchema, commentMessageSchema } from "./commonSchema";
 
 export const createCodeSchema = z.object({
@@ -92,7 +93,10 @@ export const deleteCodeCommentSchema = z.object({
 
 export const createJobSchema = z.object({
     body: z.object({
-        language: compilerLanguageSchema,
+        language: compilerLanguageSchema.refine(
+            language => language !== CompilerLanguagesEnum.WGSL,
+            "WGSL code is rendered in the browser and cannot be submitted to the code runner"
+        ),
         source: z.string().min(1, "Source code is required"),
         stdin: z.string().optional()
     })

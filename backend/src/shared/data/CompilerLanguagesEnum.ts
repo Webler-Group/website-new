@@ -11,7 +11,8 @@ enum CompilerLanguagesEnum {
     GO = "go",
     RUST = "rust",
     RUBY = "ruby",
-    LUA = "lua"
+    LUA = "lua",
+    WGSL = "wgsl"
 }
 
 export default CompilerLanguagesEnum;

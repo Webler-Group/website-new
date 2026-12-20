@@ -16,3 +16,5 @@
 .wb-language-rust { --wb-language-color: rgb(33, 33, 33); }
 .wb-language-ruby { --wb-language-color: rgb(198, 42, 74); }
 .wb-language-lua { --wb-language-color: rgb(0, 0, 128); }
+
+.wb-language-wgsl { --wb-language-color: rgb(112, 160, 190); }

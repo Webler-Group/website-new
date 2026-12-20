@@ -579,6 +579,13 @@ const WebOutput = ({ source, cssSource, jsSource, tabOpen, consoleVisible, hideC
     useEffect(() => {
         const callback = function (response: MessageEvent) {
             if (response.source !== iframeRef.current?.contentWindow) return;
+
+            const wgslLine = response.data?.wgslLocation;
+            if (Number.isInteger(wgslLine) && wgslLine > 0) {
+                onLocationClickRef.current?.(wgslLine);
+                return;
+            }
+
             const msg = response.data?.console;
             if (!msg) return;
             queueRef.current.push({
