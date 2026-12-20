@@ -208,14 +208,7 @@ const PlaygroundEditorPage = ({ language }: PlaygroundEditorPageProps) => {
         setLoading(true);
         const result = await sendJsonRequest<GetCodeData>(`/codes/GetCode`, "POST", { codeId });
         if (result.data) {
-            const rawFetched = result.data.code;
-            // Keep previously saved projects working after the public language slug changed.
-            const fetched = {
-                ...rawFetched,
-                language: (rawFetched.language as string) === "shader"
-                    ? CompilerLanguagesEnum.WGSL
-                    : rawFetched.language
-            };
+            const { code: fetched } = result.data;
             const draftKey = getCodeDraftKey(userInfo?.id, fetched.id, null);
             setCode(fetched);
             setCodeName(fetched.name);
