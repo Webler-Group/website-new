@@ -6,6 +6,7 @@ interface ShaderOutputProps {
     source: string;
     optionsSource: string;
     tabOpen: boolean;
+    onLocationClick: (line: number) => void;
 }
 
 const escapeScriptValue = (value: string) =>
@@ -398,7 +399,7 @@ html, body {
     return { html, css, js: script };
 };
 
-const ShaderOutput = ({ source, optionsSource, tabOpen }: ShaderOutputProps) => {
+const ShaderOutput = ({ source, optionsSource, tabOpen, onLocationClick }: ShaderOutputProps) => {
     const document = useMemo(
         () => createShaderDocument(source, optionsSource),
         [source, optionsSource]
@@ -412,6 +413,7 @@ const ShaderOutput = ({ source, optionsSource, tabOpen }: ShaderOutputProps) => 
             cssSource={document.css}
             jsSource={document.js}
             tabOpen={tabOpen}
+            onLocationClick={onLocationClick}
         />
     );
 };
