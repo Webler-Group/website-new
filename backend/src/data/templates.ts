@@ -1,3 +1,5 @@
+import { config } from "../confg";
+
 const wgslProductionSource = `struct ShaderUniforms {
     time: f32, // Elapsed playback time in seconds.
     resolution: vec3<f32>, // Canvas width, height, and aspect ratio.
