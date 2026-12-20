@@ -12,7 +12,7 @@ enum CompilerLanguagesEnum {
     RUST = "rust",
     RUBY = "ruby",
     LUA = "lua",
-    SHADER = "shader"
+    WGSL = "wgsl"
 }
 
 export default CompilerLanguagesEnum;

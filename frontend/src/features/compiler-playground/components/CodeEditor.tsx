@@ -42,7 +42,7 @@ const compilerLangToAceMode = (lang: CompilerLanguagesEnum | "html" | "css" | "j
     switch (lang) {
         case "web":
         case "html":       return "html";
-        case "shader":     return "wgsl";
+        case "wgsl":     return "wgsl";
         case "css":        return "css";
         case "javascript":
         case "nodejs":     return "javascript";
@@ -109,31 +109,40 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
 
     // One ref per tab so search always targets the visible editor
     const aceRefs = useRef<Record<string, AceEditor | null>>({});
-    // Line to jump to once the javascript tab has finished showing
-    const pendingJsLineRef = useRef<number | null>(null);
+    // Editor line to reveal after its tab has finished showing.
+    const pendingEditorLineRef = useRef<{ tab: string; line: number } | null>(null);
 
     const revealPendingLine = (lang: string) => {
-        const line = pendingJsLineRef.current;
-        if (lang !== "javascript" || line === null) return;
-        pendingJsLineRef.current = null;
+        const pending = pendingEditorLineRef.current;
+        if (!pending || pending.tab !== lang) return;
+        pendingEditorLineRef.current = null;
         const editor = aceRefs.current[lang]?.editor;
         if (!editor) return;
         editor.resize(true);
-        editor.gotoLine(line, 0, true);
-        editor.scrollToLine(line, true, true, () => {});
+        editor.gotoLine(pending.line, 0, true);
+        editor.scrollToLine(pending.line, true, true, () => {});
         editor.focus();
     };
 
-    // Called from the web console when a message location is clicked
+    const goToEditorLine = useCallback((tab: string, line: number) => {
+        pendingEditorLineRef.current = { tab, line };
+        if (activeKey === tab) {
+            revealPendingLine(tab);
+        } else {
+            setActiveKey(tab);
+        }
+    }, [activeKey]);
+
+    // Called from the web console when a JavaScript location is clicked.
     const goToJsLine = useCallback((line: number) => {
         hideConsole?.();
-        pendingJsLineRef.current = line;
-        if (activeKey === "javascript") {
-            revealPendingLine("javascript");
-        } else {
-            setActiveKey("javascript");
-        }
-    }, [activeKey, hideConsole]);
+        goToEditorLine("javascript", line);
+    }, [hideConsole, goToEditorLine]);
+
+    // Called from a WGSL compilation diagnostic in the preview.
+    const goToWgslLine = useCallback((line: number) => {
+        goToEditorLine("wgsl", line);
+    }, [goToEditorLine]);
 
     // Expose openSearch to parent via ref
     useImperativeHandle(ref, () => ({
@@ -150,7 +159,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
         map.set("css",        { value: css,    setValue: setCss });
         map.set("javascript", { value: js,     setValue: setJs });
         map.set("options",    { value: css,    setValue: setCss });
-        map.set("shader",     { value: source, setValue: setSource });
+        map.set("wgsl",     { value: source, setValue: setSource });
         return map;
     }, [source, setSource, css, setCss, js, setJs]);
 
@@ -158,8 +167,8 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
         if (code.language === "web") {
             setEditorTabs(["html", "css", "javascript"]);
             setActiveKey("html");
-        } else if (code.language === "shader") {
-            setEditorTabs(["options", "shader"]);
+        } else if (code.language === "wgsl") {
+            setEditorTabs(["options", "wgsl"]);
             setActiveKey("options");
         } else {
             setEditorTabs([code.language]);
@@ -228,7 +237,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
 
     const renderAce = useCallback(
         (lang: string) => {
-            const usesMultipleSources = code.language === "web" || code.language === "shader";
+            const usesMultipleSources = code.language === "web" || code.language === "wgsl";
             const entry = usesMultipleSources
                 ? editorByLang.get(lang)
                 : { value: source, setValue: setSource };
@@ -295,7 +304,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
                         <Tab
                             key={lang}
                             eventKey={lang}
-                            title={lang === "options" ? "Options" : lang === "shader" ? "WGSL Module" : lang}
+                            title={lang === "options" ? "Options" : lang === "wgsl" ? "WGSL Module" : lang}
                         className="wb-compiler-playground-editor-tab"
                             onEntered={() => revealPendingLine(lang)}
                         >
@@ -329,11 +338,12 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
                                 setLogsCount={setLogsCount}
                                 onLocationClick={goToJsLine}
                             />
-                        ) : code.language === "shader" ? (
+                        ) : code.language === "wgsl" ? (
                             <ShaderOutput
                                 source={source}
                                 optionsSource={css}
                                 tabOpen={tabOpen}
+                                onLocationClick={goToWgslLine}
                             />
                         ) : (
                             <CompileOutput

@@ -51,7 +51,7 @@ const getCreditsHeaders = (language: string, username: string): string[] => {
         case "csharp":
         case "java":
         case "kotlin":
-        case "shader":
+        case "wgsl":
         case "nodejs":
         case "typescript":
         case "go":
@@ -208,7 +208,14 @@ const PlaygroundEditorPage = ({ language }: PlaygroundEditorPageProps) => {
         setLoading(true);
         const result = await sendJsonRequest<GetCodeData>(`/codes/GetCode`, "POST", { codeId });
         if (result.data) {
-            const { code: fetched } = result.data;
+            const rawFetched = result.data.code;
+            // Keep previously saved projects working after the public language slug changed.
+            const fetched = {
+                ...rawFetched,
+                language: (rawFetched.language as string) === "shader"
+                    ? CompilerLanguagesEnum.WGSL
+                    : rawFetched.language
+            };
             const draftKey = getCodeDraftKey(userInfo?.id, fetched.id, null);
             setCode(fetched);
             setCodeName(fetched.name);

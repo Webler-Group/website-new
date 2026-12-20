@@ -13,5 +13,5 @@ export const languagesInfo = {
     rust: { displayName: "Rust", shortName: "Rust" },
     ruby: { displayName: "Ruby", shortName: "Ruby" },
     lua: { displayName: "Lua", shortName: "Lua" },
-    shader: { displayName: "WGSL Shader", shortName: "WGSL" }
+    wgsl: { displayName: "WGSL", shortName: "WGSL" }
 };

@@ -18,7 +18,7 @@ const createShaderDocument = (source: string, optionsSource: string) => {
 <body>
     <canvas id="shader-canvas" aria-label="WebGPU shader output"></canvas>
     <div id="shader-status" role="status">Initializing WebGPU…</div>
-    <pre id="shader-error" role="alert" hidden></pre>
+    <div id="shader-error" role="alert" hidden></div>
 </body>
 </html>`;
 
@@ -63,6 +63,16 @@ html, body {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#shader-error .shader-error-location {
+    margin-right: 8px;
+    padding: 0;
+    border: 0;
+    color: #93c5fd;
+    background: transparent;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
 }`;
 
     let options;
@@ -92,21 +102,41 @@ html, body {
     const shaderStartTime = performance.now();
 
     function showError(message) {
-        status.textContent = "Shader could not be rendered.";
-        errorElement.textContent = String(message);
+        status.textContent = "Shader stopped.";
+        errorElement.replaceChildren();
+        const row = document.createElement("div");
+        row.textContent = String(message);
+        errorElement.appendChild(row);
         errorElement.hidden = false;
     }
 
-    function compilationErrors(messages) {
-        return messages
-            .filter(message => message.type === "error")
-            .map(message => {
-                const location = message.lineNum
-                    ? "Line " + message.lineNum + (message.linePos ? ":" + message.linePos : "") + ": "
-                    : "";
-                return location + message.message;
-            })
-            .join("\\n");
+    function showCompilationErrors(messages) {
+        const errors = messages.filter(message => message.type === "error");
+        if (errors.length === 0) return false;
+
+        status.textContent = "WGSL compilation failed.";
+        errorElement.replaceChildren();
+
+        for (const diagnostic of errors) {
+            const row = document.createElement("div");
+            if (Number.isInteger(diagnostic.lineNum) && diagnostic.lineNum > 0) {
+                const link = document.createElement("button");
+                link.type = "button";
+                link.className = "shader-error-location";
+                link.textContent = "WGSL:" + diagnostic.lineNum +
+                    (diagnostic.linePos ? ":" + diagnostic.linePos : "");
+                link.title = "Go to line " + diagnostic.lineNum + " in the WGSL editor";
+                link.addEventListener("click", () => {
+                    window.parent.postMessage({ wgslLocation: diagnostic.lineNum }, "*");
+                });
+                row.appendChild(link);
+            }
+            row.appendChild(document.createTextNode(diagnostic.message));
+            errorElement.appendChild(row);
+        }
+
+        errorElement.hidden = false;
+        return true;
     }
 
     if (!shaderSource.trim()) {
@@ -127,7 +157,10 @@ html, body {
             return;
         }
 
-        device = await adapter.requestDevice();
+        device = await adapter.requestDevice({
+            label: "WGSL Preview Device",
+            defaultQueue: { label: "WGSL Preview Queue" }
+        });
         let frame = 0;
         let playbackFrame = 0;
         let disposed = false;
@@ -150,17 +183,19 @@ html, body {
         context.configure({ device, format, alphaMode: "opaque" });
 
         status.textContent = "Compiling WGSL…";
-        const shaderModule = device.createShaderModule({ code: shaderSource });
+        const shaderModule = device.createShaderModule({
+            label: "User WGSL Shader Module",
+            code: shaderSource
+        });
         const info = await shaderModule.getCompilationInfo();
-        const errors = compilationErrors(info.messages || []);
-        if (errors) {
-            showError(errors);
+        if (showCompilationErrors(info.messages || [])) {
             device.destroy();
             return;
         }
 
         // All shader stages can read this single uniform block at group 0, binding 0.
         const uniformBindGroupLayout = device.createBindGroupLayout({
+            label: "WGSL Uniform Bind Group Layout",
             entries: [{
                 binding: 0,
                 visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
@@ -168,6 +203,7 @@ html, body {
             }]
         });
         const pipelineLayout = device.createPipelineLayout({
+            label: "WGSL Preview Pipeline Layout",
             bindGroupLayouts: [uniformBindGroupLayout]
         });
 
@@ -175,6 +211,7 @@ html, body {
         let pipeline;
         try {
             pipeline = await device.createRenderPipelineAsync({
+                label: "WGSL Preview Render Pipeline",
                 layout: pipelineLayout,
                 vertex: { module: shaderModule, entryPoint: "vs_main" },
                 fragment: {
@@ -192,10 +229,12 @@ html, body {
         // WGSL layout: time at byte 0, resolution at 16, mouse at 32, and frame at 48.
         // The struct is rounded up to 64 bytes to satisfy uniform-buffer alignment.
         const uniformBuffer = device.createBuffer({
+            label: "WGSL Preview Uniform Buffer",
             size: 64,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
         const uniformBindGroup = device.createBindGroup({
+            label: "WGSL Preview Uniform Bind Group",
             layout: uniformBindGroupLayout,
             entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
         });
@@ -259,6 +298,10 @@ html, body {
         canvas.addEventListener("pointercancel", handlePointerUp);
         canvas.addEventListener("lostpointercapture", handleLostPointerCapture);
 
+        let fpsWindowStart = 0;
+        let fpsWindowFrames = 0;
+        let measuredFps = 0;
+
         const draw = (timestamp) => {
             if (disposed) return;
 
@@ -284,10 +327,15 @@ html, body {
                 uniformUint32[12] = playbackFrame;
                 device.queue.writeBuffer(uniformBuffer, 0, uniformData);
 
-                const encoder = device.createCommandEncoder();
+                const encoder = device.createCommandEncoder({
+                    label: "WGSL Preview Command Encoder"
+                });
                 const pass = encoder.beginRenderPass({
+                    label: "WGSL Preview Render Pass",
                     colorAttachments: [{
-                        view: context.getCurrentTexture().createView(),
+                        view: context.getCurrentTexture().createView({
+                            label: "WGSL Preview Canvas Texture View"
+                        }),
                         clearValue: { r: 0.035, g: 0.045, b: 0.06, a: 1 },
                         loadOp: "clear",
                         storeOp: "store"
@@ -297,8 +345,23 @@ html, body {
                 pass.setBindGroup(0, uniformBindGroup);
                 pass.draw(options.draw_count);
                 pass.end();
-                device.queue.submit([encoder.finish()]);
+                device.queue.submit([encoder.finish({
+                    label: "WGSL Preview Command Buffer"
+                })]);
                 playbackFrame = (playbackFrame + 1) >>> 0;
+
+                fpsWindowFrames++;
+                if (fpsWindowStart === 0) fpsWindowStart = timestamp;
+                const fpsWindowElapsed = timestamp - fpsWindowStart;
+                if (fpsWindowElapsed >= 500) {
+                    measuredFps = Math.round(fpsWindowFrames * 1000 / fpsWindowElapsed);
+                    fpsWindowFrames = 0;
+                    fpsWindowStart = timestamp;
+                }
+                const elapsedSeconds = (timestamp - shaderStartTime) / 1000;
+                status.textContent = measuredFps + " FPS · " +
+                    playbackFrame.toLocaleString() + " frames · " +
+                    elapsedSeconds.toFixed(1) + " s";
             } catch (error) {
                 disposed = true;
                 showError(error instanceof Error ? error.message : String(error));
@@ -308,7 +371,7 @@ html, body {
             frame = requestAnimationFrame(draw);
         };
 
-        status.textContent = "Rendering animated shader…";
+        status.textContent = "0 FPS · 0 frames · 0.0 s";
         window.addEventListener("beforeunload", () => {
             disposed = true;
             cancelAnimationFrame(frame);
