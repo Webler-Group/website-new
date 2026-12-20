@@ -24,7 +24,7 @@ const importedChallengeSchema = z.object({
         isHidden: z.boolean().default(true)
     })).min(1),
     templates: z.array(z.object({
-        name: z.enum(CompilerLanguagesEnum).refine(name => name !== CompilerLanguagesEnum.SHADER, "Shader templates are not supported in challenges"),
+        name: z.enum(CompilerLanguagesEnum).refine(name => name !== CompilerLanguagesEnum.WGSL, "WGSL templates are not supported in challenges"),
         source: z.string().min(1)
     })).default([])
 });

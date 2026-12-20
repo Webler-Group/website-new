@@ -42,7 +42,7 @@ const ChallengeTemplateForm = ({ languages, setLanguages }: IChallengeLangFormPr
                 }
               >
                 <option value="" disabled>Choose language...</option>
-                {Object.entries(languagesInfo).filter(([key]) => key !== "web" && key !== CompilerLanguagesEnum.SHADER).map(([key, info]) => (
+                {Object.entries(languagesInfo).filter(([key]) => key !== "web" && key !== CompilerLanguagesEnum.WGSL).map(([key, info]) => (
                   <option
                     key={key}
                     value={key}

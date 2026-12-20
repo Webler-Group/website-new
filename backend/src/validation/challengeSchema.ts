@@ -14,8 +14,8 @@ const testCaseSchema = z.object({
 });
 
 const challengeCompilerLanguageSchema = compilerLanguageSchema.refine(
-  language => language !== CompilerLanguagesEnum.SHADER,
-  "Shader is not supported as a challenge language"
+  language => language !== CompilerLanguagesEnum.WGSL,
+  "WGSL is not supported as a challenge language"
 );
 
 const templateSchema = z.object({
