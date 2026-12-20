@@ -3,9 +3,7 @@ import { Response } from "express";
 import asyncHandler from "express-async-handler";
 import CodeModel, { CODE_MINIMAL_FIELDS, CodeMinimal } from "../models/Code";
 import UpvoteModel from "../models/Upvote";
-import templates, { wgslDevelopmentTemplate } from "../data/templates";
-import CompilerLanguagesEnum from "../shared/data/CompilerLanguagesEnum";
-import { config } from "../confg";
+import templates from "../data/templates";
 import { addEvaluationJob, getEvaluationJob, RunImage } from "../queues/evaluationQueue";
 import { escapeRegex } from "../utils/regexUtils";
 import PostModel from "../models/Post";
@@ -181,10 +179,7 @@ const getCode = asyncHandler(async (req: IAuthRequest, res: Response) => {
 const getTemplate = asyncHandler(async (req: IAuthRequest, res: Response) => {
     const { params } = parseWithZod(getTemplateSchema, req);
 
-    // Keep the public WGSL starter lightweight; exercise all preview uniforms in development.
-    const template = params.language === CompilerLanguagesEnum.WGSL && config.nodeEnv === "development"
-        ? wgslDevelopmentTemplate
-        : templates.find(x => x.language === params.language);
+    const template = templates.find(x => x.language === params.language);
     if (template) {
         res.json({ success: true, data: { template } });
     } else {
