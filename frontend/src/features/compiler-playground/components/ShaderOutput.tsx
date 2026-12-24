@@ -21,10 +21,11 @@ const createShaderDocument = (source: string, optionsSource: string) => {
     <div id="shader-controls">
         <label for="shader-resolution-scale">Resolution</label>
         <select id="shader-resolution-scale" aria-label="Resolution scale">
-            <option value="1">1x</option>
             <option value="2">2x</option>
-            <option value="4">4x</option>
-            <option value="8">8x</option>
+            <option value="1">1x</option>
+            <option value="0.5">1/2x</option>
+            <option value="0.25">1/4x</option>
+            <option value="0.125">1/8x</option>
         </select>
     </div>
     <div id="shader-status" role="status">Initializing WebGPU…</div>
@@ -134,7 +135,7 @@ html, body {
     resolutionScaleSelect.value = String(resolutionScale);
     resolutionScaleSelect.addEventListener("change", () => {
         const selectedScale = Number(resolutionScaleSelect.value);
-        if ([1, 2, 4, 8].includes(selectedScale)) {
+        if ([2, 1, 0.5, 0.25, 0.125].includes(selectedScale)) {
             resolutionScale = selectedScale;
         }
     });

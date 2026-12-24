@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const DRAW_MODES = ["point-list", "line-list", "line-strip", "triangle-list", "triangle-strip"] as const;
-const RESOLUTION_SCALES = [1, 2, 4, 8] as const;
+const RESOLUTION_SCALES = [2, 1, 0.5, 0.25, 0.125] as const;
 const DRAW_COUNT_ERROR = "draw_count must be an integer between 0 and 1,000,000.";
 const RESOLUTION_SCALE_ERROR = `resolution_scale must be one of: ${RESOLUTION_SCALES.map(scale => `${scale}x`).join(", ")}.`;
 
