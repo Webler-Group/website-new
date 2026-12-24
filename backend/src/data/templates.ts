@@ -247,7 +247,8 @@ console.log(message);
             : wgslProductionSource,
         cssSource: `{
     "draw_count": 3,
-    "draw_mode": "triangle-list"
+    "draw_mode": "triangle-list",
+    "resolution_scale": 1
 }`,
         jsSource: ""
     }

@@ -18,6 +18,15 @@ const createShaderDocument = (source: string, optionsSource: string) => {
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>WGSL Shader</title></head>
 <body>
     <canvas id="shader-canvas" aria-label="WebGPU shader output"></canvas>
+    <div id="shader-controls">
+        <label for="shader-resolution-scale">Resolution</label>
+        <select id="shader-resolution-scale" aria-label="Resolution scale">
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+            <option value="8">8x</option>
+        </select>
+    </div>
     <div id="shader-status" role="status">Initializing WebGPU…</div>
     <div id="shader-error" role="alert" hidden></div>
 </body>
@@ -35,6 +44,28 @@ html, body {
     display: block;
     width: 100%;
     height: 100%;
+}
+#shader-controls {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    color: #d7e1ed;
+    background: rgb(0 0 0 / 65%);
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#shader-resolution-scale {
+    padding: 3px 6px;
+    border: 1px solid #526174;
+    border-radius: 4px;
+    color: #e2e8f0;
+    background: #182332;
+    font: inherit;
 }
 #shader-status {
     position: fixed;
@@ -84,6 +115,7 @@ html, body {
         const script = `
 (() => {
     document.getElementById("shader-status").textContent = "Shader options are invalid.";
+    document.getElementById("shader-controls").hidden = true;
     const errorElement = document.getElementById("shader-error");
     errorElement.textContent = ${escapeScriptValue(message)};
     errorElement.hidden = false;
@@ -97,6 +129,15 @@ html, body {
     const shaderSource = ${escapeScriptValue(source)};
     const options = ${JSON.stringify(options)};
     const canvas = document.getElementById("shader-canvas");
+    const resolutionScaleSelect = document.getElementById("shader-resolution-scale");
+    let resolutionScale = options.resolution_scale;
+    resolutionScaleSelect.value = String(resolutionScale);
+    resolutionScaleSelect.addEventListener("change", () => {
+        const selectedScale = Number(resolutionScaleSelect.value);
+        if ([1, 2, 4, 8].includes(selectedScale)) {
+            resolutionScale = selectedScale;
+        }
+    });
     const status = document.getElementById("shader-status");
     const errorElement = document.getElementById("shader-error");
     // requestAnimationFrame timestamps and performance.now() share the same time origin.
@@ -308,7 +349,15 @@ html, body {
 
             try {
                 const rect = canvas.getBoundingClientRect();
-                const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+                // Apply the selected scale on top of the display's native device-pixel ratio.
+                const devicePixelRatio = window.devicePixelRatio || 1;
+                const requestedPixelRatio = devicePixelRatio * resolutionScale;
+
+                // Keep the drawing buffer within the GPU's maximum 2D texture dimension.
+                const maxTextureDimension = device.limits.maxTextureDimension2D;
+                const maxPixelRatio = maxTextureDimension / Math.max(rect.width, rect.height, 1);
+                const pixelRatio = Math.min(requestedPixelRatio, maxPixelRatio);
+                const resolutionCapped = pixelRatio < requestedPixelRatio;
                 const width = Math.max(1, Math.round(rect.width * pixelRatio));
                 const height = Math.max(1, Math.round(rect.height * pixelRatio));
                 if (canvas.width !== width || canvas.height !== height) {
@@ -362,7 +411,8 @@ html, body {
                 const elapsedSeconds = (timestamp - shaderStartTime) / 1000;
                 status.textContent = measuredFps + " FPS · " +
                     playbackFrame.toLocaleString() + " frames · " +
-                    elapsedSeconds.toFixed(1) + " s";
+                    elapsedSeconds.toFixed(1) + " s" +
+                    (resolutionCapped ? " · GPU resolution limit" : "");
             } catch (error) {
                 disposed = true;
                 showError(error instanceof Error ? error.message : String(error));

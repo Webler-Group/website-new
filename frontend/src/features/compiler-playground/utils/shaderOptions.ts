@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 const DRAW_MODES = ["point-list", "line-list", "line-strip", "triangle-list", "triangle-strip"] as const;
+const RESOLUTION_SCALES = [1, 2, 4, 8] as const;
 const DRAW_COUNT_ERROR = "draw_count must be an integer between 0 and 1,000,000.";
+const RESOLUTION_SCALE_ERROR = `resolution_scale must be one of: ${RESOLUTION_SCALES.map(scale => `${scale}x`).join(", ")}.`;
 
 const shaderOptionsSchema = z.strictObject({
     draw_count: z
@@ -11,7 +13,14 @@ const shaderOptionsSchema = z.strictObject({
         .default(4),
     draw_mode: z
         .enum(DRAW_MODES, { error: `draw_mode must be one of: ${DRAW_MODES.join(", ")}.` })
-        .default("triangle-strip")
+        .default("triangle-strip"),
+    resolution_scale: z
+        .number()
+        .refine(
+            value => RESOLUTION_SCALES.includes(value as (typeof RESOLUTION_SCALES)[number]),
+            { error: RESOLUTION_SCALE_ERROR }
+        )
+        .default(1)
 }, {
     error: issue => issue.code === "unrecognized_keys"
         ? `Unknown shader option ${issue.keys.map(key => `"${key}"`).join(", ")}.`
