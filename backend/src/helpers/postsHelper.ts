@@ -324,6 +324,8 @@ export const deletePostAttachments = async (filter: mongoose.QueryFilter<PostAtt
 
         await deleteNotifications(notficationFilter, session);
     }
+
+    await PostAttachmentModel.deleteMany(filter, { session });
 }
 
 export const savePost = async (post: DocumentType<Post>, session?: mongoose.ClientSession) => {

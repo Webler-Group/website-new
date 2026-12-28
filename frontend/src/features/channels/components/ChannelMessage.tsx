@@ -194,7 +194,8 @@ const ChannelMessage = React.forwardRef(({ message, showHeader, onContextMenu, o
                     </div>
                 )}
 
-                <div className="flex-grow-1">
+                {/* min-width: 0 lets long unbreakable content (e.g. file names) truncate instead of widening the message */}
+                <div className="flex-grow-1 wb-util-min-w-0">
                     {showHeader && (
                         <div className="d-flex align-items-center mb-1">
                             <ProfileName className="fw-bold" userId={message.user.id} userName={message.user.name} />

@@ -174,6 +174,7 @@ const CodeList = ({ codesState, setCodesState, onCodeClick, isCodeSelected, show
                                         <Code
                                             code={code}
                                             searchQuery={searchQuery}
+                                            dateField={filter === 1 ? "createdAt" : "updatedAt"}
                                             onClick={onCodeClick ? () => onCodeClick(code) : undefined}
                                             selected={isCodeSelected?.(code.id)} />
                                     </div>

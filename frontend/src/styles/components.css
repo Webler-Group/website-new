@@ -184,6 +184,10 @@ button.wb-pill:hover,
     user-select: none;
 }
 
+.wb-file-attachment > svg {
+    flex-shrink: 0;
+}
+
 .wb-file-attachment:hover {
     background-color: var(--bs-tertiary-bg);
     color: inherit;
@@ -209,7 +213,6 @@ button.wb-pill:hover,
 }
 
 .wb-file-attachment-download {
-    flex-shrink: 0;
     color: var(--bs-secondary-color);
 }
 
