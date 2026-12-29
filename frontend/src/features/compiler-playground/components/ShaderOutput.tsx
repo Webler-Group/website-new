@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import WebOutput from "./WebOutput";
-import { getShaderPreviewOptions, parseShaderOptions } from "../utils/shaderOptions";
+import { createShaderExecutionPlan, parseShaderOptions } from "../utils/shaderOptions";
 
 interface ShaderOutputProps {
     source: string;
@@ -110,7 +110,7 @@ html, body {
 
     let options;
     try {
-        options = getShaderPreviewOptions(parseShaderOptions(optionsSource));
+        options = createShaderExecutionPlan(parseShaderOptions(optionsSource));
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const script = `
@@ -267,7 +267,7 @@ html, body {
                     entryPoint: options.fragmentEntry,
                     targets: [{ format }]
                 },
-                primitive: { topology: options.drawMode }
+                primitive: { topology: options.topology }
             });
         } finally {
             const validationError = await device.popErrorScope();
