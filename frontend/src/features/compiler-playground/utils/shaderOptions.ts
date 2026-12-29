@@ -565,30 +565,44 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
     }
 
     const rootResult = rootSchema.safeParse(parsed);
-    if (!rootResult.success) {
+    if (!rootResult.success || !isRecord(rootResult.data)) {
         throw new Error("Shader options must be a JSON object.");
     }
-
     const root = rootResult.data;
-    if (!isRecord(root.commands)) {
-        throw new Error('Shader options must contain a "commands" object.');
-    }
 
-    // A null-prototype map keeps arbitrary user labels such as "__proto__" safe.
+    const isCommandBuffer = (value: unknown): value is Record<string, unknown> =>
+        isRecord(value) && (
+            "frame_interval" in value ||
+            Object.values(value).some(command =>
+                isRecord(command) && (
+                    ("pipeline" in command && ("workgroups" in command || "attachments" in command)) ||
+                    ("data" in command && "dst" in command) ||
+                    ("src" in command && "dst" in command)
+                )
+            )
+        );
+
+    const commandBuffers = Object.entries(root).filter(([, value]) => isCommandBuffer(value));
+    if (commandBuffers.length !== 1) {
+        throw new Error("Define exactly one command buffer entry. Its kind is inferred from frame_interval and its command descriptors.");
+    }
+    const [commandBufferLabel, commandBufferSource] = commandBuffers[0];
+    const commandBufferObject = commandBufferSource as Record<string, unknown>;
+
     const entries = Object.create(null) as Record<string, ProgramEntry>;
     for (const [label, value] of Object.entries(root)) {
-        if (label === "commands") continue;
+        if (label === commandBufferLabel) continue;
         entries[label] = parseNamedEntry(label, value);
     }
 
-    let rate: number | undefined;
+    const frameInterval = parseWithSchema(
+        z.number().int().min(0),
+        commandBufferObject.frame_interval ?? 1,
+        '"' + commandBufferLabel + '".frame_interval'
+    );
     const commands: ProgramCommand[] = [];
-    for (const [label, value] of Object.entries(root.commands)) {
-        if (label === "rate") {
-            rate = parseWithSchema(z.number().finite().min(0), value, '"commands".rate');
-            continue;
-        }
-        // JavaScript enumerates integer-like object keys numerically, not by source order.
+    for (const [label, value] of Object.entries(commandBufferObject)) {
+        if (label === "frame_interval") continue;
         if (/^(0|[1-9][0-9]*)$/.test(label)) {
             throw new Error('Command labels must be descriptive strings, not integer-like keys, so their JSON order remains unambiguous.');
         }
@@ -596,13 +610,12 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
     }
 
     validateReferences(entries, commands);
-
     return {
         entries,
-        commandBuffer: {
-            ...(rate === undefined ? {} : { rate }),
+        commandBuffer: namedEntry(commandBufferLabel, "commandBuffer", {
+            frame_interval: frameInterval,
             commands
-        }
+        })
     };
 }
 
@@ -613,7 +626,7 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
  * reference-checked here, but their GPU execution is introduced incrementally.
  */
 export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPreviewOptions {
-    const renderCommands = program.commandBuffer.commands.filter(
+    const renderCommands = program.commandBuffer.config.commands.filter(
         command => command.kind === "renderPass"
     );
     const outputCommands = renderCommands.filter(command =>
@@ -680,7 +693,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         );
     }
 
-    const infoWrites = program.commandBuffer.commands.filter(command =>
+    const infoWrites = program.commandBuffer.config.commands.filter(command =>
         command.kind === "writeBuffer" &&
         command.config.dst === uniformBufferName &&
         command.config.data === "$uniforms"
@@ -692,7 +705,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         );
     }
 
-    const unsupportedCommands = program.commandBuffer.commands.filter(command =>
+    const unsupportedCommands = program.commandBuffer.config.commands.filter(command =>
         command.kind !== "renderPass" &&
         !(command.kind === "writeBuffer" &&
             command.config.dst === uniformBufferName &&
@@ -742,8 +755,8 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         throw new Error("draw must specify a non-negative vertex count.");
     }
 
-    if (program.commandBuffer.rate !== undefined && program.commandBuffer.rate !== 0) {
-        throw new Error('Only commands.rate = 0 (normal animation-frame cadence) is currently supported.');
+    if (program.commandBuffer.config.frame_interval < 0) {
+        throw new Error('Invalid command buffer frame_interval.');
     }
 
     return {
