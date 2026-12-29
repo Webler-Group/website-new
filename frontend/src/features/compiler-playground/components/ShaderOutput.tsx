@@ -242,25 +242,12 @@ html, body {
         }
 
         // All shader stages can read this single uniform block at group 0, binding 0.
-        const uniformBindGroupLayout = device.createBindGroupLayout({
-            label: options.bindGroupLabel + " Layout",
-            entries: [{
-                binding: 0,
-                visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-                buffer: { type: "uniform" }
-            }]
-        });
-        const pipelineLayout = device.createPipelineLayout({
-            label: options.pipelineLabel + " Layout",
-            bindGroupLayouts: [uniformBindGroupLayout]
-        });
-
         device.pushErrorScope("validation");
         let pipeline;
         try {
             pipeline = await device.createRenderPipelineAsync({
                 label: options.pipelineLabel,
-                layout: pipelineLayout,
+                layout: "auto",
                 vertex: { module: shaderModule, entryPoint: options.vertexEntry },
                 fragment: {
                     module: shaderModule,
@@ -281,9 +268,11 @@ html, body {
             size: 64,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
+        // WebGPU derives the bind-group layout from the pipeline's shader interface.
+        // The JSON binding array supplies resources in binding-index order.
         const uniformBindGroup = device.createBindGroup({
             label: options.bindGroupLabel,
-            layout: uniformBindGroupLayout,
+            layout: pipeline.getBindGroupLayout(0),
             entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
         });
         const uniformData = new ArrayBuffer(64);
