@@ -1,53 +1,710 @@
 import { z } from "zod";
 
-const DRAW_MODES = ["point-list", "line-list", "line-strip", "triangle-list", "triangle-strip"] as const;
-const RESOLUTION_SCALES = [2, 1, 0.5, 0.25, 0.125] as const;
-const DRAW_COUNT_ERROR = "draw_count must be an integer between 0 and 1,000,000.";
-const RESOLUTION_SCALE_ERROR = `resolution_scale must be one of: ${RESOLUTION_SCALES.map(scale => `${scale}x`).join(", ")}.`;
+/**
+ * The public options document deliberately uses labels as object keys.
+ * The parser adds id/kind/label metadata in memory; these derived fields are
+ * never serialized back into the user's JSON.
+ */
 
-const shaderOptionsSchema = z.strictObject({
-    draw_count: z
-        .int({ error: DRAW_COUNT_ERROR })
-        .min(0, { error: DRAW_COUNT_ERROR })
-        .max(1_000_000, { error: DRAW_COUNT_ERROR })
-        .default(4),
-    draw_mode: z
-        .enum(DRAW_MODES, { error: `draw_mode must be one of: ${DRAW_MODES.join(", ")}.` })
-        .default("triangle-strip"),
-    resolution_scale: z
-        .number()
-        .refine(
-            value => RESOLUTION_SCALES.includes(value as (typeof RESOLUTION_SCALES)[number]),
-            { error: RESOLUTION_SCALE_ERROR }
-        )
-        .default(1)
-}, {
-    error: issue => issue.code === "unrecognized_keys"
-        ? `Unknown shader option ${issue.keys.map(key => `"${key}"`).join(", ")}.`
-        : 'Shader options must be a JSON object, for example { "draw_count": 4, "draw_mode": "triangle-strip" }.'
+const RESOLUTION_SCALES = [2, 1, 0.5, 0.25, 0.125] as const;
+
+const BUFFER_USAGES = [
+    "MAP_READ", "MAP_WRITE", "COPY_SRC", "COPY_DST", "INDEX",
+    "VERTEX", "UNIFORM", "STORAGE", "INDIRECT", "QUERY_RESOLVE"
+] as const;
+
+const TEXTURE_USAGES = [
+    "COPY_SRC", "COPY_DST", "TEXTURE_BINDING",
+    "STORAGE_BINDING", "RENDER_ATTACHMENT"
+] as const;
+
+const TEXTURE_FORMATS = [
+    "r8unorm", "r8snorm", "r8uint", "r8sint",
+    "r16uint", "r16sint", "r16float",
+    "rg8unorm", "rg8snorm", "rg8uint", "rg8sint",
+    "r32uint", "r32sint", "r32float",
+    "rg16uint", "rg16sint", "rg16float",
+    "rgba8unorm", "rgba8unorm-srgb", "rgba8snorm",
+    "rgba8uint", "rgba8sint", "bgra8unorm", "bgra8unorm-srgb",
+    "rgb10a2unorm", "rg32uint", "rg32sint", "rg32float",
+    "rgba16uint", "rgba16sint", "rgba16float",
+    "rgba32uint", "rgba32sint", "rgba32float"
+] as const;
+
+const TOPOLOGIES = [
+    "point-list", "line-list", "line-strip", "triangle-list", "triangle-strip"
+] as const;
+
+const RuntimeReferenceSchema = z.string().regex(
+    /^\$[A-Za-z_][A-Za-z0-9_.]*(?:\[\d+\])?$/,
+    "Runtime references must start with '$' and contain a valid identifier."
+);
+
+const PositiveIntegerSchema = z.number().int().positive();
+const NonNegativeIntegerSchema = z.number().int().min(0);
+const TextureFormatSchema = z.enum(TEXTURE_FORMATS);
+const BufferUsageSchema = z.enum(BUFFER_USAGES);
+const TextureUsageSchema = z.enum(TEXTURE_USAGES);
+
+const BufferSourceSchema = z.union([
+    z.strictObject({ type: z.literal("url"), url: z.url() }),
+    z.strictObject({ type: z.literal("data"), data: z.array(z.number().finite()) })
+]);
+
+const BufferSchema = z.strictObject({
+    size: PositiveIntegerSchema.multipleOf(4),
+    usage: z.array(BufferUsageSchema).optional(),
+    mappedAtCreation: z.boolean().optional(),
+    source: BufferSourceSchema.optional()
 });
 
-export type ShaderOptions = z.infer<typeof shaderOptionsSchema>;
-export type ShaderDrawMode = ShaderOptions["draw_mode"];
+const TextureSourceSchema = z.union([
+    z.strictObject({ type: z.literal("url"), url: z.url() })
+]);
 
-export const DEFAULT_SHADER_OPTIONS: ShaderOptions = shaderOptionsSchema.parse({});
+const TextureSizeSchema = z.union([
+    z.literal("output"),
+    z.tuple([PositiveIntegerSchema, PositiveIntegerSchema]),
+    z.strictObject({
+        width: PositiveIntegerSchema,
+        height: PositiveIntegerSchema,
+        depthOrArrayLayers: PositiveIntegerSchema.optional()
+    })
+]);
+
+const TextureSchema = z.strictObject({
+    size: TextureSizeSchema.optional(),
+    format: TextureFormatSchema.optional(),
+    usage: z.array(TextureUsageSchema).optional(),
+    dimension: z.enum(["1d", "2d", "3d"]).optional(),
+    mipLevelCount: PositiveIntegerSchema.optional(),
+    sampleCount: z.union([z.literal(1), z.literal(4)]).optional(),
+    source: TextureSourceSchema.optional()
+});
+
+const CanvasSizeSchema = z.string().regex(
+    /^\d+(?:\.\d+)?(?:px|%|vw|vh|vmin|vmax)$/,
+    "Canvas size must be a CSS length such as '100%', '100vmin', or '640px'."
+);
+
+const CanvasSchema = z.strictObject({
+    size: CanvasSizeSchema.optional(),
+    resolution_scale: z.union(RESOLUTION_SCALES).optional(),
+    format: z.union([z.literal("preferred"), TextureFormatSchema]).optional()
+});
+
+const SamplerSchema = z.strictObject({
+    addressModeU: z.enum(["clamp-to-edge", "repeat", "mirror-repeat"]).optional(),
+    addressModeV: z.enum(["clamp-to-edge", "repeat", "mirror-repeat"]).optional(),
+    addressModeW: z.enum(["clamp-to-edge", "repeat", "mirror-repeat"]).optional(),
+    magFilter: z.enum(["nearest", "linear"]).optional(),
+    minFilter: z.enum(["nearest", "linear"]).optional(),
+    mipmapFilter: z.enum(["nearest", "linear"]).optional(),
+    compare: z.enum([
+        "never", "less", "equal", "less-equal", "greater",
+        "not-equal", "greater-equal", "always"
+    ]).optional(),
+    maxAnisotropy: z.number().int().min(1).max(16).optional()
+});
+
+const ShaderStageSchema = z.strictObject({
+    module: z.string().min(1),
+    entry: z.string().min(1),
+    constants: z.record(z.string(), z.union([z.number(), z.boolean()])).optional()
+});
+
+const VertexBufferLayoutSchema = z.strictObject({
+    arrayStride: PositiveIntegerSchema,
+    stepMode: z.enum(["vertex", "instance"]).optional(),
+    attributes: z.array(z.strictObject({
+        format: z.string().min(1),
+        offset: NonNegativeIntegerSchema,
+        shaderLocation: NonNegativeIntegerSchema
+    }))
+});
+
+const VertexStageSchema = z.strictObject({
+    module: z.string().min(1),
+    entry: z.string().min(1),
+    constants: z.record(z.string(), z.union([z.number(), z.boolean()])).optional(),
+    buffers: z.array(VertexBufferLayoutSchema).optional()
+});
+
+const FragmentTargetSchema = z.strictObject({
+    format: z.union([z.literal("presentation"), TextureFormatSchema])
+});
+
+const FragmentStageSchema = z.strictObject({
+    module: z.string().min(1),
+    entry: z.string().min(1),
+    constants: z.record(z.string(), z.union([z.number(), z.boolean()])).optional(),
+    targets: z.array(FragmentTargetSchema).optional()
+});
+
+const RenderPipelineSchema = z.strictObject({
+    vertex: VertexStageSchema,
+    fragment: FragmentStageSchema.optional(),
+    primitive: z.strictObject({
+        topology: z.enum(TOPOLOGIES).optional(),
+        stripIndexFormat: z.enum(["uint16", "uint32"]).optional(),
+        frontFace: z.enum(["ccw", "cw"]).optional(),
+        cullMode: z.enum(["none", "front", "back"]).optional(),
+        unclippedDepth: z.boolean().optional()
+    }).optional(),
+    depthStencil: z.strictObject({
+        format: z.string().min(1),
+        depthWriteEnabled: z.boolean().optional(),
+        depthCompare: z.enum([
+            "never", "less", "equal", "less-equal", "greater",
+            "not-equal", "greater-equal", "always"
+        ]).optional()
+    }).optional(),
+    multisample: z.strictObject({
+        count: z.union([z.literal(1), z.literal(4)]).optional(),
+        mask: z.number().int().min(0).optional(),
+        alphaToCoverageEnabled: z.boolean().optional()
+    }).optional()
+});
+
+const ComputePipelineSchema = z.strictObject({
+    compute: ShaderStageSchema
+});
+
+const ShaderModuleSchema = z.strictObject({
+    code: z.string().min(1)
+});
+
+const BindGroupSchema = z.array(z.string().min(1));
+
+const ClearValueSchema = z.tuple([
+    z.number().finite(),
+    z.number().finite(),
+    z.number().finite(),
+    z.number().finite()
+]);
+
+const AttachmentSchema = z.strictObject({
+    view: z.string().min(1),
+    clearValue: ClearValueSchema.optional(),
+    loadOp: z.enum(["load", "clear"]).optional(),
+    storeOp: z.enum(["store", "discard"]).optional()
+});
+
+const WorkgroupDimensionSchema = z.union([
+    PositiveIntegerSchema,
+    RuntimeReferenceSchema
+]);
+
+const ComputeCommandSchema = z.strictObject({
+    pipeline: z.string().min(1),
+    workgroups: z.tuple([
+        WorkgroupDimensionSchema,
+        WorkgroupDimensionSchema,
+        WorkgroupDimensionSchema
+    ]),
+    bind: z.array(z.string().min(1)).optional()
+});
+
+const DrawSchema = z.union([
+    PositiveIntegerSchema,
+    z.strictObject({
+        vertexCount: PositiveIntegerSchema,
+        instanceCount: PositiveIntegerSchema.optional(),
+        firstVertex: NonNegativeIntegerSchema.optional(),
+        firstInstance: NonNegativeIntegerSchema.optional()
+    }),
+    z.strictObject({
+        indexCount: PositiveIntegerSchema,
+        instanceCount: PositiveIntegerSchema.optional(),
+        firstIndex: NonNegativeIntegerSchema.optional(),
+        baseVertex: z.number().int().optional(),
+        firstInstance: NonNegativeIntegerSchema.optional()
+    })
+]);
+
+const RenderCommandSchema = z.strictObject({
+    pipeline: z.string().min(1),
+    buffers: z.array(z.string().min(1)).optional(),
+    bind: z.array(z.string().min(1)).optional(),
+    draw: DrawSchema,
+    attachments: z.array(AttachmentSchema).min(1)
+});
+
+const WriteBufferCommandSchema = z.strictObject({
+    data: z.union([
+        z.array(z.number().finite()),
+        RuntimeReferenceSchema
+    ]),
+    dst: z.string().min(1),
+    offset: NonNegativeIntegerSchema.optional()
+});
+
+const CopyBufferCommandSchema = z.strictObject({
+    src: z.string().min(1),
+    dst: z.string().min(1),
+    srcOffset: NonNegativeIntegerSchema.optional(),
+    dstOffset: NonNegativeIntegerSchema.optional(),
+    size: PositiveIntegerSchema.optional()
+});
+
+export type RenderPipelineConfig = z.infer<typeof RenderPipelineSchema>;
+export type ComputePipelineConfig = z.infer<typeof ComputePipelineSchema>;
+export type ShaderModuleConfig = z.infer<typeof ShaderModuleSchema>;
+export type BufferConfig = z.infer<typeof BufferSchema>;
+export type TextureConfig = z.infer<typeof TextureSchema>;
+export type CanvasConfig = z.infer<typeof CanvasSchema>;
+export type SamplerConfig = z.infer<typeof SamplerSchema>;
+export type RenderCommandConfig = z.infer<typeof RenderCommandSchema>;
+export type ComputeCommandConfig = z.infer<typeof ComputeCommandSchema>;
+export type WriteBufferCommandConfig = z.infer<typeof WriteBufferCommandSchema>;
+export type CopyBufferCommandConfig = z.infer<typeof CopyBufferCommandSchema>;
+
+export type ProgramEntryKind =
+    | "renderPipeline"
+    | "computePipeline"
+    | "shaderModule"
+    | "buffer"
+    | "uniformBlock"
+    | "texture"
+    | "canvas"
+    | "sampler"
+    | "bindGroup";
+
+export interface NamedProgramEntry<K extends ProgramEntryKind, T> {
+    /** Runtime-only identity. It is derived from the JSON key and is not serialized. */
+    id: string;
+    /** Runtime-only display label, also derived from the JSON key. */
+    label: string;
+    /** Runtime-only inferred kind; users do not write a type property. */
+    kind: K;
+    config: T;
+}
+
+export type ProgramEntry =
+    | NamedProgramEntry<"renderPipeline", RenderPipelineConfig>
+    | NamedProgramEntry<"computePipeline", ComputePipelineConfig>
+    | NamedProgramEntry<"shaderModule", ShaderModuleConfig>
+    | NamedProgramEntry<"buffer", BufferConfig>
+    | NamedProgramEntry<"uniformBlock", BufferConfig>
+    | NamedProgramEntry<"texture", TextureConfig>
+    | NamedProgramEntry<"canvas", CanvasConfig>
+    | NamedProgramEntry<"sampler", SamplerConfig>
+    | NamedProgramEntry<"bindGroup", string[]>;
+
+export type ProgramCommand =
+    | { id: string; label: string; kind: "computePass"; config: ComputeCommandConfig }
+    | { id: string; label: string; kind: "renderPass"; config: RenderCommandConfig }
+    | { id: string; label: string; kind: "writeBuffer"; config: WriteBufferCommandConfig }
+    | { id: string; label: string; kind: "copyBuffer"; config: CopyBufferCommandConfig };
+
+export interface ShaderProgramOptions {
+    entries: Record<string, ProgramEntry>;
+    commandBuffer: {
+        /** Scheduling metadata. Zero means the normal preview animation cadence. */
+        rate?: number;
+        /** Commands are kept in JSON property order. */
+        commands: ProgramCommand[];
+    };
+}
+
+export interface ShaderPreviewOptions {
+    drawCount: number;
+    drawMode: (typeof TOPOLOGIES)[number];
+    resolutionScale: (typeof RESOLUTION_SCALES)[number];
+    canvasSize: string;
+    canvasFormat: "preferred" | (typeof TEXTURE_FORMATS)[number];
+    clearValue: [number, number, number, number];
+    vertexEntry: string;
+    fragmentEntry: string;
+    uniformBufferName: string;
+}
+
+const rootSchema = z.record(z.string(), z.unknown());
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function formatIssues(error: z.ZodError): string {
+    return error.issues.map(issue => {
+        const path = issue.path.length ? issue.path.map(String).join(".") + ": " : "";
+        return path + issue.message;
+    }).join("\\n");
+}
+
+function parseWithSchema<T>(
+    schema: z.ZodType<T>,
+    value: unknown,
+    label: string
+): T {
+    const result = schema.safeParse(value);
+    if (!result.success) {
+        throw new Error(label + ":\\n" + formatIssues(result.error));
+    }
+    return result.data;
+}
+
+function namedEntry<K extends ProgramEntryKind, T>(
+    label: string,
+    kind: K,
+    config: T
+): NamedProgramEntry<K, T> {
+    // IDs and labels are generated metadata: they are never written to options JSON.
+    return { id: label, label, kind, config };
+}
+
+function parseNamedEntry(label: string, value: unknown): ProgramEntry {
+    if (Array.isArray(value)) {
+        return namedEntry(label, "bindGroup", parseWithSchema(BindGroupSchema, value, label));
+    }
+
+    if (!isRecord(value)) {
+        throw new Error('"' + label + '" must be an object descriptor or an array of resource references.');
+    }
+
+    if ("code" in value) {
+        return namedEntry(label, "shaderModule", parseWithSchema(ShaderModuleSchema, value, label));
+    }
+
+    if ("compute" in value) {
+        return namedEntry(label, "computePipeline", parseWithSchema(ComputePipelineSchema, value, label));
+    }
+
+    if ("vertex" in value || "fragment" in value) {
+        return namedEntry(label, "renderPipeline", parseWithSchema(RenderPipelineSchema, value, label));
+    }
+
+    if (
+        label === "canvas" ||
+        "resolution_scale" in value ||
+        (typeof value.size === "string" && "format" in value)
+    ) {
+        return namedEntry(label, "canvas", parseWithSchema(CanvasSchema, value, label));
+    }
+
+    if (
+        "magFilter" in value || "minFilter" in value || "mipmapFilter" in value ||
+        "addressModeU" in value || "addressModeV" in value || "compare" in value
+    ) {
+        return namedEntry(label, "sampler", parseWithSchema(SamplerSchema, value, label));
+    }
+
+    if (typeof value.size === "number") {
+        const config = parseWithSchema(BufferSchema, value, label);
+        // Uniform blocks are still GPU buffers. Their semantic role is inferred
+        // from the declared usage (and can later be refined by WGSL reflection).
+        const kind = config.usage?.includes("UNIFORM") ? "uniformBlock" : "buffer";
+        return namedEntry(label, kind, config);
+    }
+
+    if ("format" in value || "source" in value || Array.isArray(value.size)) {
+        return namedEntry(label, "texture", parseWithSchema(TextureSchema, value, label));
+    }
+
+    throw new Error(
+        '"' + label + '" does not match a supported WebGPU descriptor. ' +
+        "Entry kinds are inferred from their properties; do not add a type or label field."
+    );
+}
+
+function parseCommand(label: string, value: unknown): ProgramCommand {
+    if (!isRecord(value)) {
+        throw new Error('Command "' + label + '" must be an object.');
+    }
+
+    if ("workgroups" in value && "pipeline" in value) {
+        return {
+            id: label,
+            label,
+            kind: "computePass",
+            config: parseWithSchema(ComputeCommandSchema, value, 'Command "' + label + '"')
+        };
+    }
+
+    if ("attachments" in value && "pipeline" in value && "draw" in value) {
+        return {
+            id: label,
+            label,
+            kind: "renderPass",
+            config: parseWithSchema(RenderCommandSchema, value, 'Command "' + label + '"')
+        };
+    }
+
+    if ("data" in value && "dst" in value) {
+        return {
+            id: label,
+            label,
+            kind: "writeBuffer",
+            config: parseWithSchema(WriteBufferCommandSchema, value, 'Command "' + label + '"')
+        };
+    }
+
+    if ("src" in value && "dst" in value) {
+        return {
+            id: label,
+            label,
+            kind: "copyBuffer",
+            config: parseWithSchema(CopyBufferCommandSchema, value, 'Command "' + label + '"')
+        };
+    }
+
+    throw new Error(
+        'Cannot infer the operation for command "' + label + '". ' +
+        "Expected pipeline/workgroups, pipeline/draw/attachments, data/dst, or src/dst."
+    );
+}
+
+function expectEntry(
+    entries: Record<string, ProgramEntry>,
+    reference: string,
+    allowedKinds: ProgramEntryKind[],
+    location: string
+): ProgramEntry {
+    const entry = entries[reference];
+    if (!entry) {
+        throw new Error(location + ' references unknown entry "' + reference + '".');
+    }
+    if (!allowedKinds.includes(entry.kind)) {
+        throw new Error(
+            location + ' references "' + reference + '", which is a ' + entry.kind +
+            "; expected " + allowedKinds.join(" or ") + "."
+        );
+    }
+    return entry;
+}
+
+function validateReferences(
+    entries: Record<string, ProgramEntry>,
+    commands: ProgramCommand[]
+): void {
+    for (const [label, entry] of Object.entries(entries)) {
+        if (entry.kind === "renderPipeline") {
+            expectEntry(entries, entry.config.vertex.module, ["shaderModule"], '"' + label + '".vertex.module');
+            if (entry.config.fragment) {
+                expectEntry(entries, entry.config.fragment.module, ["shaderModule"], '"' + label + '".fragment.module');
+            }
+        } else if (entry.kind === "computePipeline") {
+            expectEntry(entries, entry.config.compute.module, ["shaderModule"], '"' + label + '".compute.module');
+        } else if (entry.kind === "bindGroup") {
+            for (const reference of entry.config) {
+                expectEntry(
+                    entries,
+                    reference,
+                    ["buffer", "uniformBlock", "texture", "sampler"],
+                    'Bind group "' + label + '"'
+                );
+            }
+        }
+    }
+
+    for (const command of commands) {
+        const location = 'Command "' + command.label + '"';
+
+        if (command.kind === "computePass") {
+            expectEntry(entries, command.config.pipeline, ["computePipeline"], location + ".pipeline");
+            for (const group of command.config.bind ?? []) {
+                expectEntry(entries, group, ["bindGroup"], location + ".bind");
+            }
+        } else if (command.kind === "renderPass") {
+            expectEntry(entries, command.config.pipeline, ["renderPipeline"], location + ".pipeline");
+            for (const buffer of command.config.buffers ?? []) {
+                expectEntry(entries, buffer, ["buffer", "uniformBlock"], location + ".buffers");
+            }
+            for (const group of command.config.bind ?? []) {
+                expectEntry(entries, group, ["bindGroup"], location + ".bind");
+            }
+            for (const attachment of command.config.attachments) {
+                expectEntry(entries, attachment.view, ["canvas", "texture"], location + ".attachments.view");
+            }
+        } else if (command.kind === "writeBuffer") {
+            expectEntry(entries, command.config.dst, ["buffer", "uniformBlock"], location + ".dst");
+        } else if (command.kind === "copyBuffer") {
+            expectEntry(entries, command.config.src, ["buffer", "uniformBlock"], location + ".src");
+            expectEntry(entries, command.config.dst, ["buffer", "uniformBlock"], location + ".dst");
+        }
+    }
+}
 
 /**
- * Parses and validates the JSON configuration used by the shader editor.
- * Only the supported options are accepted; no user-provided code is evaluated.
+ * Parses the label-keyed WebGPU-oriented JSON document.
+ *
+ * The public JSON contains no explicit type or label properties. Entry kinds
+ * are inferred from descriptor shape and command usage, then recorded as
+ * runtime-only metadata for the renderer and future diagram visualizer.
  */
-export function parseShaderOptions(source: string): ShaderOptions {
+export function parseShaderOptions(source: string): ShaderProgramOptions {
     let parsed: unknown;
     try {
         parsed = JSON.parse(source);
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`Invalid JSON in shader options: ${message}`);
+        throw new Error("Invalid JSON in shader options: " + message);
     }
 
-    const result = shaderOptionsSchema.safeParse(parsed);
-    if (!result.success) {
-        throw new Error(result.error.issues.map(issue => issue.message).join("\n"));
+    const rootResult = rootSchema.safeParse(parsed);
+    if (!rootResult.success) {
+        throw new Error("Shader options must be a JSON object.");
     }
-    return result.data;
+
+    const root = rootResult.data;
+    if (!isRecord(root.commands)) {
+        throw new Error('Shader options must contain a "commands" object.');
+    }
+
+    const entries: Record<string, ProgramEntry> = {};
+    for (const [label, value] of Object.entries(root)) {
+        if (label === "commands") continue;
+        entries[label] = parseNamedEntry(label, value);
+    }
+
+    let rate: number | undefined;
+    const commands: ProgramCommand[] = [];
+    for (const [label, value] of Object.entries(root.commands)) {
+        if (label === "rate") {
+            rate = parseWithSchema(z.number().finite().min(0), value, '"commands".rate');
+            continue;
+        }
+        commands.push(parseCommand(label, value));
+    }
+
+    validateReferences(entries, commands);
+
+    return {
+        entries,
+        commandBuffer: {
+            ...(rate === undefined ? {} : { rate }),
+            commands
+        }
+    };
+}
+
+/**
+ * The current preview runner is the first execution target for the new schema:
+ * one editor-backed render pipeline, one canvas attachment, and the existing
+ * built-in uniform block. Other command/resource kinds are parsed and
+ * reference-checked here, but their GPU execution is introduced incrementally.
+ */
+export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPreviewOptions {
+    const renderCommands = program.commandBuffer.commands.filter(
+        command => command.kind === "renderPass"
+    );
+    const outputCommands = renderCommands.filter(command =>
+        command.config.attachments.some(attachment => attachment.view === "canvas")
+    );
+
+    if (outputCommands.length !== 1 || renderCommands.length !== 1) {
+        throw new Error(
+            "The current preview runner requires exactly one render pass targeting the canvas. " +
+            "Additional render, compute, copy, and buffer-write commands are schema-supported but not executed yet."
+        );
+    }
+
+    const renderCommand = outputCommands[0];
+    const config = renderCommand.config;
+    const pipelineEntry = program.entries[config.pipeline];
+    if (!pipelineEntry || pipelineEntry.kind !== "renderPipeline") {
+        throw new Error('"' + config.pipeline + '" is not a render pipeline.');
+    }
+
+    const pipeline = pipelineEntry.config;
+    if (!pipeline.fragment) {
+        throw new Error('Render pipeline "' + config.pipeline + '" requires a fragment stage for the canvas preview.');
+    }
+    if (pipeline.vertex.module !== pipeline.fragment.module) {
+        throw new Error("The current preview runner expects vertex and fragment stages to use the same editor module.");
+    }
+
+    const moduleEntry = program.entries[pipeline.vertex.module];
+    if (!moduleEntry || moduleEntry.kind !== "shaderModule" || moduleEntry.config.code !== "editor 1") {
+        throw new Error('Shader module "' + pipeline.vertex.module + '" must use code: "editor 1" for the current editor preview.');
+    }
+
+    if ((config.buffers?.length ?? 0) > 0) {
+        throw new Error("Vertex-buffer execution is not implemented in the current preview runner yet.");
+    }
+
+    if ((config.bind?.length ?? 0) !== 1) {
+        throw new Error("The current preview runner expects one bind group containing the built-in uniform buffer.");
+    }
+
+    const bindGroupEntry = program.entries[config.bind![0]];
+    if (!bindGroupEntry || bindGroupEntry.kind !== "bindGroup" || bindGroupEntry.config.length !== 1) {
+        throw new Error("The current preview runner expects its bind group to contain exactly one uniform buffer.");
+    }
+
+    const uniformBufferName = bindGroupEntry.config[0];
+    const uniformBuffer = program.entries[uniformBufferName];
+    if (
+        !uniformBuffer ||
+        uniformBuffer.kind !== "uniformBlock" ||
+        uniformBuffer.config.size !== 64 ||
+        !uniformBuffer.config.usage?.includes("UNIFORM") ||
+        !uniformBuffer.config.usage?.includes("COPY_DST")
+    ) {
+        throw new Error(
+            'Resource "' + uniformBufferName + '" must be a 64-byte uniform buffer with UNIFORM and COPY_DST usage.'
+        );
+    }
+
+    const infoWrites = program.commandBuffer.commands.filter(command =>
+        command.kind === "writeBuffer" &&
+        command.config.dst === uniformBufferName &&
+        command.config.data === "$info"
+    );
+    if (infoWrites.length !== 1) {
+        throw new Error(
+            'Add exactly one command with data: "$info" and dst: "' + uniformBufferName +
+            '" to update the built-in uniform buffer each frame.'
+        );
+    }
+
+    const unsupportedCommands = program.commandBuffer.commands.filter(command =>
+        command.kind !== "renderPass" &&
+        !(command.kind === "writeBuffer" &&
+            command.config.dst === uniformBufferName &&
+            command.config.data === "$info")
+    );
+    if (unsupportedCommands.length > 0) {
+        throw new Error(
+            "These commands are validated but not executed by the current preview runner yet: " +
+            unsupportedCommands.map(command => command.label).join(", ") + "."
+        );
+    }
+
+    const canvasEntry = program.entries.canvas;
+    const canvas = canvasEntry?.kind === "canvas" ? canvasEntry.config : {};
+    const attachment = config.attachments.find(item => item.view === "canvas")!;
+    const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "presentation";
+    if (targetFormat !== "presentation") {
+        throw new Error('The canvas render target must use format: "presentation".');
+    }
+
+    const drawCount = typeof config.draw === "number"
+        ? config.draw
+        : "vertexCount" in config.draw
+            ? config.draw.vertexCount
+            : config.draw.indexCount;
+
+    if (!Number.isInteger(drawCount) || drawCount < 1) {
+        throw new Error("The current preview runner requires a positive non-indexed draw count.");
+    }
+    if (typeof config.draw !== "number" && "indexCount" in config.draw) {
+        throw new Error("Indexed drawing is not implemented in the current preview runner yet.");
+    }
+
+    if (program.commandBuffer.rate !== undefined && program.commandBuffer.rate !== 0) {
+        throw new Error('Only commands.rate = 0 (normal animation-frame cadence) is currently supported.');
+    }
+
+    return {
+        drawCount,
+        drawMode: pipeline.primitive?.topology ?? "triangle-list",
+        resolutionScale: canvas.resolution_scale ?? 1,
+        canvasSize: canvas.size ?? "100%",
+        canvasFormat: canvas.format ?? "preferred",
+        clearValue: attachment.clearValue ?? [0, 0, 0, 1],
+        vertexEntry: pipeline.vertex.entry,
+        fragmentEntry: pipeline.fragment.entry,
+        uniformBufferName
+    };
 }
