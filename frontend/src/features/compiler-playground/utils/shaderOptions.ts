@@ -308,12 +308,19 @@ export interface ShaderProgramOptions {
 }
 
 export interface ShaderPreviewOptions {
-    drawCount: number;
+    draw: {
+        vertexCount: number;
+        instanceCount: number;
+        firstVertex: number;
+        firstInstance: number;
+    };
     drawMode: (typeof TOPOLOGIES)[number];
     resolutionScale: (typeof RESOLUTION_SCALES)[number];
     canvasSize: string;
     canvasFormat: "preferred" | (typeof TEXTURE_FORMATS)[number];
     clearValue: [number, number, number, number];
+    loadOp: "load" | "clear";
+    storeOp: "store" | "discard";
     vertexEntry: string;
     fragmentEntry: string;
     uniformBufferName: string;
@@ -329,7 +336,7 @@ function formatIssues(error: z.ZodError): string {
     return error.issues.map(issue => {
         const path = issue.path.length ? issue.path.map(String).join(".") + ": " : "";
         return path + issue.message;
-    }).join("\\n");
+    }).join("\n");
 }
 
 function parseWithSchema<T>(
@@ -339,7 +346,7 @@ function parseWithSchema<T>(
 ): T {
     const result = schema.safeParse(value);
     if (!result.success) {
-        throw new Error(label + ":\\n" + formatIssues(result.error));
+        throw new Error(label + ":\n" + formatIssues(result.error));
     }
     return result.data;
 }
@@ -681,17 +688,26 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         throw new Error('The canvas render target must use format: "presentation".');
     }
 
-    const drawCount = typeof config.draw === "number"
-        ? config.draw
-        : "vertexCount" in config.draw
-            ? config.draw.vertexCount
-            : config.draw.indexCount;
-
-    if (!Number.isInteger(drawCount) || drawCount < 1) {
-        throw new Error("The current preview runner requires a positive non-indexed draw count.");
-    }
     if (typeof config.draw !== "number" && "indexCount" in config.draw) {
         throw new Error("Indexed drawing is not implemented in the current preview runner yet.");
+    }
+
+    const draw = typeof config.draw === "number"
+        ? {
+            vertexCount: config.draw,
+            instanceCount: 1,
+            firstVertex: 0,
+            firstInstance: 0
+        }
+        : {
+            vertexCount: config.draw.vertexCount,
+            instanceCount: config.draw.instanceCount ?? 1,
+            firstVertex: config.draw.firstVertex ?? 0,
+            firstInstance: config.draw.firstInstance ?? 0
+        };
+
+    if (!Number.isInteger(draw.vertexCount) || draw.vertexCount < 0) {
+        throw new Error("draw must specify a non-negative vertex count.");
     }
 
     if (program.commandBuffer.rate !== undefined && program.commandBuffer.rate !== 0) {
@@ -699,12 +715,14 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     }
 
     return {
-        drawCount,
+        draw,
         drawMode: pipeline.primitive?.topology ?? "triangle-list",
         resolutionScale: canvas.resolution_scale ?? 1,
         canvasSize: canvas.size ?? "100%",
         canvasFormat: canvas.format ?? "preferred",
         clearValue: attachment.clearValue ?? [0, 0, 0, 1],
+        loadOp: attachment.loadOp ?? "clear",
+        storeOp: attachment.storeOp ?? "store",
         vertexEntry: pipeline.vertex.entry,
         fragmentEntry: pipeline.fragment.entry,
         uniformBufferName
