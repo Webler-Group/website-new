@@ -246,9 +246,56 @@ console.log(message);
             ? wgslDevelopmentSource
             : wgslProductionSource,
         cssSource: `{
-    "draw_count": 3,
-    "draw_mode": "triangle-list",
-    "resolution_scale": 1
+    "commands": {
+        "rate": 0,
+        "fill uniforms": {
+            "data": "$info",
+            "dst": "u"
+        },
+        "rendering": {
+            "pipeline": "render0",
+            "bind": ["our bindings"],
+            "buffers": [],
+            "draw": 3,
+            "attachments": [
+                {
+                    "view": "canvas",
+                    "clearValue": [0.035, 0.045, 0.06, 1],
+                    "loadOp": "clear",
+                    "storeOp": "store"
+                }
+            ]
+        }
+    },
+    "render0": {
+        "vertex": {
+            "module": "our shader",
+            "entry": "vs_main"
+        },
+        "fragment": {
+            "module": "our shader",
+            "entry": "fs_main",
+            "targets": [
+                { "format": "presentation" }
+            ]
+        },
+        "primitive": {
+            "topology": "triangle-list"
+        }
+    },
+    "our shader": {
+        "code": "editor 1"
+    },
+    "u": {
+        "size": 64,
+        "usage": ["UNIFORM", "COPY_DST"]
+    },
+    "our bindings": ["u"],
+    "canvas": {
+        "size": "100%",
+        "resolution_scale": 1,
+        "format": "preferred"
+    }
 }`,
         jsSource: ""
     }
