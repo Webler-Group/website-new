@@ -32,8 +32,8 @@ Queue writes and copies are command-buffer commands too; they do not need a sepa
 - Objects with `vertex` or `compute` identify render or compute pipelines.
 - `topology` belongs directly to a render-pipeline descriptor.
 - Objects with `code` identify shader modules. `$editor0` references the first editor source; future editors will be exposed as `$editor1`, etc.
-- Bind groups use an object containing a `bindings` array and a `layout` pipeline reference. The order of `bindings` defines binding indexes; the order of bind-group references in a pass defines group indexes. No WGSL reflection is required to assign those indexes.
-- The parser validates references between entries: pipeline stages must reference shader modules, bind groups must reference valid resources and a pipeline layout, and commands must reference entries of the required kinds. When exactly one pipeline exists, an omitted bind-group `layout` is filled with that pipeline's label.
+- Bind groups use an object containing a `bindings` array and an optional `layout` pipeline reference. The order of `bindings` defines binding indexes; the order of bind-group references in a pass defines group indexes. No WGSL reflection is required to assign those indexes. When `layout` is omitted, the commands that use the bind group determine its pipeline; all uses must agree on the same pipeline and group index.
+- The Zod parser validates references and static relationships between entries: pipeline stages must reference shader modules, bind groups must reference valid resources and compatible pipeline uses, and commands must reference entries of the required kinds. It also checks statically knowable buffer ranges, usage requirements, attachment compatibility, and resource sizes. Parsed output adds runtime-only IDs, labels, and entry kinds; it does not add derived WebGPU settings.
 
 ## Runtime references
 
@@ -52,9 +52,9 @@ The parser/runtime derives IDs, labels, and entry kinds from keys and descriptor
 
 ## Execution model
 
-The browser prepares the normalized program once, then executes the selected command buffer in its declared JSON order on each scheduled frame.
+The browser consumes the parsed program directly, prepares it once, then executes the command buffer in its declared JSON order on each scheduled frame. There is no intermediate execution-plan representation.
 
-Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. Bind groups use the pipeline named by their `layout`; their group index is inferred from their position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes. The options parser validates document structure and cross-entry references; the execution-plan stage then checks constraints specific to the current executor, such as supported attachment formats, buffer ranges, and unsupported pipeline features.
+Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. Bind groups use the pipeline named by their `layout`; their group index is inferred from their position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes. The Zod parser validates document structure, cross-entry references, and constraints that can be determined from the options alone. At runtime, the executor checks its own supported feature set and resolves browser-dependent values such as the preferred canvas format. Canvas size defaults to `100%`, resolution scale to `1`, and canvas format to `$preferred` when those properties are omitted.
 
 The executor currently implements:
 
@@ -67,7 +67,7 @@ The executor currently implements:
 
 Queue writes are queue operations rather than command-encoder operations. The executor therefore submits any pending encoder segment before issuing a queue write, then continues with a fresh encoder. This preserves the order authored in the command buffer without a separate encoder-manager class.
 
-The following schema features are recognized but not currently executed: depth/stencil render pipeline state, multisampled render pipelines, and numeric runtime references in workgroup dimensions. The presentation canvas is single-sampled. Numeric arrays in `writeBuffer` are written as `f32`; buffer URLs are treated as raw bytes. Image URLs require browser CORS permission.
+The following schema features are recognized but not currently executed: depth/stencil render pipeline state, multisampled render pipelines, and numeric runtime references in workgroup dimensions. The executor reports these limitations when it prepares the program. The presentation canvas is single-sampled. Numeric arrays in `writeBuffer` are written as `f32`; buffer URLs are treated as raw bytes. Image URLs require browser CORS permission.
 
 ## Example
 

@@ -3,8 +3,6 @@ import { ShaderProgramOptionsSchema } from "./shaderProgramSchema";
 import type { ShaderProgramOptions } from "./shaderOptionsSchema";
 
 export * from "./shaderOptionsSchema";
-export { createShaderExecutionPlan } from "./shaderExecutionPlan";
-export type { ShaderExecutionPlan } from "./shaderExecutionPlan";
 
 /** Parses the label-keyed WebGPU options document. */
 export function parseShaderOptions(source: string): ShaderProgramOptions {

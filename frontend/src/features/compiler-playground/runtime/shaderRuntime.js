@@ -1,11 +1,16 @@
 (async () => {
     const configElement = document.getElementById("shader-config");
-    const { editorSource, plan } = JSON.parse(configElement.textContent || "{}");
+    const { editorSource, program } = JSON.parse(configElement.textContent || "{}");
+    const { entries, commandBuffer } = program;
+    const commands = commandBuffer.config.commands;
+    const canvasEntry = entries.canvas;
+    const canvasConfig = canvasEntry && canvasEntry.kind === "canvas" ? canvasEntry.config : {};
+    const frameInterval = commandBuffer.config.frame_interval;
     const canvas = document.getElementById("shader-canvas");
-    canvas.style.width = plan.canvasSize;
-    canvas.style.height = plan.canvasSize;
+    canvas.style.width = canvasConfig.size || "100%";
+    canvas.style.height = canvasConfig.size || "100%";
     const resolutionScaleSelect = document.getElementById("shader-resolution-scale");
-    let resolutionScale = plan.resolutionScale;
+    let resolutionScale = canvasConfig.resolution_scale === undefined ? 1 : canvasConfig.resolution_scale;
     resolutionScaleSelect.value = String(resolutionScale);
     resolutionScaleSelect.addEventListener("change", () => {
         const selectedScale = Number(resolutionScaleSelect.value);
@@ -23,6 +28,49 @@
         row.textContent = String(message);
         errorElement.appendChild(row);
         errorElement.hidden = false;
+    }
+
+    function assertExecutorSupportsProgram() {
+        for (const [name, entry] of Object.entries(entries)) {
+            if (entry.kind === "renderPipeline") {
+                if (entry.config.depthStencil) {
+                    throw new Error("Depth/stencil pipeline state is not supported by the current preview executor.");
+                }
+                if ((entry.config.multisample && entry.config.multisample.count || 1) !== 1) {
+                    throw new Error("Multisampled render pipelines are not supported by the current preview executor.");
+                }
+            }
+
+            if (entry.kind === "shaderModule" && entry.config.code.startsWith("$") && entry.config.code !== "$editor0") {
+                throw new Error(
+                    'Shader module "' + name + '" references an unavailable editor source "' +
+                    entry.config.code + '". Only "$editor0" is currently available.'
+                );
+            }
+
+            if (entry.kind === "texture" && entry.config.source && entry.config.source.type === "url" &&
+                (entry.config.sampleCount || 1) !== 1) {
+                throw new Error('Image-backed texture "' + name + '" must have sampleCount 1.');
+            }
+        }
+
+        for (const command of commands) {
+            if (command.kind === "computePass" && command.config.workgroups.some(value => typeof value === "string")) {
+                const reference = command.config.workgroups.find(value => typeof value === "string");
+                throw new Error(
+                    'Runtime value "' + reference +
+                    '" is not defined. Numeric input controls have not been added yet.'
+                );
+            }
+
+            if (command.kind === "writeBuffer" && typeof command.config.data === "string" &&
+                command.config.data !== "$uniforms") {
+                throw new Error(
+                    'Runtime value "' + command.config.data +
+                    '" is not defined. Only "$uniforms" is currently available as a runtime write source.'
+                );
+            }
+        }
     }
 
     function showCompilationErrors(messages) {
@@ -54,6 +102,13 @@
         }
         errorElement.hidden = false;
         return true;
+    }
+
+    try {
+        assertExecutorSupportsProgram();
+    } catch (error) {
+        showError(error instanceof Error ? error.message : String(error));
+        return;
     }
 
     if (!navigator.gpu) {
@@ -95,9 +150,71 @@
         }
 
         const preferredFormat = navigator.gpu.getPreferredCanvasFormat();
-        const presentationFormat = plan.canvasFormat === "$preferred"
-            ? preferredFormat
-            : plan.canvasFormat;
+        const presentationFormat = resolvePresentationFormat(preferredFormat);
+        validateResolvedAttachmentFormats(presentationFormat);
+
+        function resolvePresentationFormat(preferredFormat) {
+            let format = canvasConfig.format || "$preferred";
+            const inferredFormats = new Set();
+
+            for (const command of commands) {
+                if (command.kind !== "renderPass") continue;
+                const pipeline = entries[command.config.pipeline];
+                if (!pipeline || pipeline.kind !== "renderPipeline" || !pipeline.config.fragment ||
+                    !pipeline.config.fragment.targets) continue;
+
+                command.config.attachments.forEach((attachment, index) => {
+                    if (entries[attachment.view] && entries[attachment.view].kind === "canvas") {
+                        const targetFormat = pipeline.config.fragment.targets[index] &&
+                            pipeline.config.fragment.targets[index].format;
+                        if (targetFormat && targetFormat !== "$presentation") inferredFormats.add(targetFormat);
+                    }
+                });
+            }
+
+            if (inferredFormats.size > 1) {
+                throw new Error("The preview canvas cannot use multiple fragment-target formats.");
+            }
+
+            if (inferredFormats.size === 1) {
+                const inferredFormat = Array.from(inferredFormats)[0];
+                if (format !== "$preferred" && format !== inferredFormat) {
+                    throw new Error("The pipeline target format must match the canvas format.");
+                }
+                if (format === "$preferred") format = inferredFormat;
+            }
+
+            return format === "$preferred" ? preferredFormat : format;
+        }
+
+        function validateResolvedAttachmentFormats(presentationFormat) {
+            for (const command of commands) {
+                if (command.kind !== "renderPass") continue;
+                const pipeline = entries[command.config.pipeline];
+                if (!pipeline || pipeline.kind !== "renderPipeline" || !pipeline.config.fragment ||
+                    !pipeline.config.fragment.targets) continue;
+
+                command.config.attachments.forEach((attachment, index) => {
+                    const target = entries[attachment.view];
+                    const actualFormat = target && target.kind === "canvas"
+                        ? presentationFormat
+                        : target && target.kind === "texture"
+                            ? (target.config.format || "rgba8unorm")
+                            : undefined;
+                    const targetConfig = pipeline.config.fragment.targets[index];
+                    if (!targetConfig || !actualFormat) return;
+                    const expectedFormat = targetConfig.format === "$presentation"
+                        ? presentationFormat
+                        : targetConfig.format;
+                    if (expectedFormat !== actualFormat) {
+                        throw new Error(
+                            'Attachment "' + attachment.view + '" has format "' + actualFormat +
+                            '", but pipeline "' + command.config.pipeline + '" expects "' + expectedFormat + '".'
+                        );
+                    }
+                });
+            }
+        }
 
         function flagsForUsage(names, constants, defaults) {
             return (names === undefined ? defaults : names).reduce((flags, name) => {
@@ -107,7 +224,6 @@
             }, 0);
         }
 
-        const canvasEntry = plan.entries[plan.canvasLabel];
         context.configure({
             device,
             format: presentationFormat,
@@ -136,7 +252,6 @@
 
         resizeCanvas();
 
-        const entries = plan.entries;
         const buffers = new Map();
         const textures = new Map();
         const textureBitmaps = new Map();
@@ -164,7 +279,7 @@
         function textureUsage(name, config) {
             const inferredUsage = ["TEXTURE_BINDING"];
             if (config.source && config.source.type === "url") inferredUsage.push("COPY_DST");
-            const usedAsAttachment = plan.commands.some(command =>
+            const usedAsAttachment = commands.some(command =>
                 command.kind === "renderPass" &&
                 command.config.attachments.some(attachment => attachment.view === name)
             );
@@ -291,7 +406,7 @@
         }
 
         function inferTargets(pipelineName) {
-            const command = plan.commands.find(item =>
+            const command = commands.find(item =>
                 item.kind === "renderPass" && item.config.pipeline === pipelineName
             );
             if (!command) return [];
@@ -348,7 +463,7 @@
         }
 
         function bindGroupUse(name) {
-            for (const command of plan.commands) {
+            for (const command of commands) {
                 if (command.kind !== "computePass" && command.kind !== "renderPass") continue;
                 const index = (command.config.bind || []).indexOf(name);
                 if (index >= 0) return { pipeline: command.config.pipeline, index };
@@ -502,7 +617,7 @@
                 return encoder;
             };
 
-            for (const command of plan.commands) {
+            for (const command of commands) {
                 const config = command.config;
                 switch (command.kind) {
                     case "writeBuffer": {
@@ -600,9 +715,9 @@
                 const size = resizeCanvas();
                 if (size.changed && outputTextureNames.length) recreateOutputTextures();
 
-                const shouldExecute = plan.frameInterval === 0
+                const shouldExecute = frameInterval === 0
                     ? playbackFrame === 0
-                    : schedulerFrame % plan.frameInterval === 0;
+                    : schedulerFrame % frameInterval === 0;
                 schedulerFrame++;
 
                 if (shouldExecute) {
@@ -625,7 +740,7 @@
                     ((timestamp - shaderStartTime) / 1000).toFixed(1) + " s" +
                     (size.capped ? " · GPU resolution limit" : "");
 
-                if (plan.frameInterval === 0 && playbackFrame > 0) {
+                if (frameInterval === 0 && playbackFrame > 0) {
                     status.textContent = "Command buffer completed once.";
                     return;
                 }

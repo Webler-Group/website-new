@@ -1,5 +1,4 @@
 import shaderRuntimeSource from "../runtime/shaderRuntime.js?raw";
-import { createShaderExecutionPlan } from "./shaderExecutionPlan";
 import { parseShaderOptions } from "./shaderOptions";
 
 export interface ShaderPreviewDocument {
@@ -119,9 +118,9 @@ export function createShaderPreviewDocument(
     source: string,
     optionsSource: string
 ): ShaderPreviewDocument {
-    let plan;
+    let program;
     try {
-        plan = createShaderExecutionPlan(parseShaderOptions(optionsSource));
+        program = parseShaderOptions(optionsSource);
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
@@ -131,7 +130,7 @@ export function createShaderPreviewDocument(
         };
     }
 
-    const config = serializeForHtmlScript({ editorSource: source, plan });
+    const config = serializeForHtmlScript({ editorSource: source, program });
     const configElement = `<script type="application/json" id="shader-config">${config}</script>`;
     const html = previewHtml.replace("</body>", configElement + "\n</body>");
 
