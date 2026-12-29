@@ -412,13 +412,7 @@ function parseNamedEntry(label: string, value: unknown): ProgramEntry {
     }
 
     if (typeof value.size === "number") {
-        const config = parseWithSchema(BufferSchema, value, label);
-        // Uniform blocks are still GPU buffers. Their semantic role is inferred
-        // from the declared usage (and can later be refined by WGSL reflection).
-        if (config.usage?.includes("UNIFORM")) {
-            return namedEntry(label, "uniformBlock", config);
-        }
-        return namedEntry(label, "buffer", config);
+        return namedEntry(label, "buffer", parseWithSchema(BufferSchema, value, label));
     }
 
     if (
@@ -544,7 +538,7 @@ function validateReferences(
                 expectEntry(entries, attachment.view, ["canvas", "texture"], location + ".attachments.view");
             }
         } else if (command.kind === "writeBuffer") {
-            expectEntry(entries, command.config.dst, ["buffer", "uniformBlock"], location + ".dst");
+            expectEntry(entries, command.config.dst, ["buffer"], location + ".dst");
         } else if (command.kind === "copyBuffer") {
             expectEntry(entries, command.config.src, ["buffer", "uniformBlock"], location + ".src");
             expectEntry(entries, command.config.dst, ["buffer", "uniformBlock"], location + ".dst");
@@ -713,7 +707,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         command.kind !== "renderPass" &&
         !(command.kind === "writeBuffer" &&
             command.config.dst === uniformBufferName &&
-            command.config.data === "$info")
+            command.config.data === "$uniforms")
     );
     if (unsupportedCommands.length > 0) {
         throw new Error(
@@ -731,7 +725,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "$presentation";
     let canvasFormat = canvas.format ?? "$preferred";
     if (targetFormat !== "$presentation") {
-        if (canvasFormat !== "preferred" && canvasFormat !== targetFormat) {
+        if (canvasFormat !== "$preferred" && canvasFormat !== targetFormat) {
             throw new Error("The pipeline target format must match the canvas format.");
         }
         canvasFormat = targetFormat;
@@ -759,7 +753,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         throw new Error("draw must specify a non-negative vertex count.");
     }
 
-    if (program.commandBuffer.config.frame_interval < 0) {
+    if (!Number.isInteger(program.commandBuffer.config.frame_interval) || program.commandBuffer.config.frame_interval < 0) {
         throw new Error('Invalid command buffer frame_interval.');
     }
 
