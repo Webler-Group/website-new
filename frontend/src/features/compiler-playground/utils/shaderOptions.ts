@@ -142,10 +142,10 @@ const FragmentStageSchema = z.strictObject({
 });
 
 const RenderPipelineSchema = z.strictObject({
+    topology: z.enum(TOPOLOGIES).optional(),
     vertex: VertexStageSchema,
     fragment: FragmentStageSchema.optional(),
     primitive: z.strictObject({
-        topology: z.enum(TOPOLOGIES).optional(),
         stripIndexFormat: z.enum(["uint16", "uint32"]).optional(),
         frontFace: z.enum(["ccw", "cw"]).optional(),
         cullMode: z.enum(["none", "front", "back"]).optional(),
@@ -174,7 +174,7 @@ const ShaderModuleSchema = z.strictObject({
     code: z.string().min(1)
 });
 
-const BindGroupSchema = z.array(z.string().min(1));
+const BindGroupSchema = z.strictObject({ layout: z.string().min(1).optional(), bindings: z.array(z.string().min(1)) });
 
 const ClearValueSchema = z.tuple([
     z.number().finite(),
@@ -251,11 +251,10 @@ export type RenderPipelineConfig = z.infer<typeof RenderPipelineSchema>;
 export type ComputePipelineConfig = z.infer<typeof ComputePipelineSchema>;
 export type ShaderModuleConfig = z.infer<typeof ShaderModuleSchema>;
 export type BufferConfig = z.infer<typeof BufferSchema>;
-export type UniformBlockConfig = BufferConfig;
 export type TextureConfig = z.infer<typeof TextureSchema>;
 export type CanvasConfig = z.infer<typeof CanvasSchema>;
 export type SamplerConfig = z.infer<typeof SamplerSchema>;
-export type BindGroupConfig = string[];
+export type BindGroupConfig = z.infer<typeof BindGroupSchema>;
 export type RenderCommandConfig = z.infer<typeof RenderCommandSchema>;
 export type RenderPassConfig = RenderCommandConfig;
 export type ComputeCommandConfig = z.infer<typeof ComputeCommandSchema>;
@@ -269,7 +268,6 @@ export type ProgramEntryKind =
     | "computePipeline"
     | "shaderModule"
     | "buffer"
-    | "uniformBlock"
     | "texture"
     | "canvas"
     | "sampler"
@@ -290,11 +288,11 @@ export type ProgramEntry =
     | NamedProgramEntry<"computePipeline", ComputePipelineConfig>
     | NamedProgramEntry<"shaderModule", ShaderModuleConfig>
     | NamedProgramEntry<"buffer", BufferConfig>
-    | NamedProgramEntry<"uniformBlock", BufferConfig>
     | NamedProgramEntry<"texture", TextureConfig>
     | NamedProgramEntry<"canvas", CanvasConfig>
     | NamedProgramEntry<"sampler", SamplerConfig>
-    | NamedProgramEntry<"bindGroup", string[]>;
+    | NamedProgramEntry<"bindGroup", BindGroupConfig>
+    | NamedProgramEntry<"commandBuffer", CommandBufferConfig>;
 
 export type ProgramCommand =
     | { id: string; label: string; kind: "computePass"; config: ComputeCommandConfig }
@@ -304,14 +302,14 @@ export type ProgramCommand =
 
 export interface CommandBufferConfig {
     /** Scheduling metadata. The current preview only accepts zero. */
-    rate?: number;
+    frame_interval: number;
     /** Commands are kept in JSON property order. */
     commands: ProgramCommand[];
 }
 
 export interface ShaderProgramOptions {
     entries: Record<string, ProgramEntry>;
-    commandBuffer: CommandBufferConfig;
+    commandBuffer: NamedProgramEntry<"commandBuffer", CommandBufferConfig>;
 }
 
 export interface ShaderPreviewOptions {
@@ -511,11 +509,11 @@ function validateReferences(
         } else if (entry.kind === "computePipeline") {
             expectEntry(entries, entry.config.compute.module, ["shaderModule"], '"' + label + '".compute.module');
         } else if (entry.kind === "bindGroup") {
-            for (const reference of entry.config) {
+            for (const reference of entry.config.bindings) {
                 expectEntry(
                     entries,
                     reference,
-                    ["buffer", "uniformBlock", "texture", "sampler"],
+                    ["buffer", "texture", "sampler"],
                     'Bind group "' + label + '"'
                 );
             }
@@ -533,7 +531,7 @@ function validateReferences(
         } else if (command.kind === "renderPass") {
             expectEntry(entries, command.config.pipeline, ["renderPipeline"], location + ".pipeline");
             for (const buffer of command.config.buffers ?? []) {
-                expectEntry(entries, buffer, ["buffer", "uniformBlock"], location + ".buffers");
+                expectEntry(entries, buffer, ["buffer"], location + ".buffers");
             }
             for (const group of command.config.bind ?? []) {
                 expectEntry(entries, group, ["bindGroup"], location + ".bind");
@@ -664,15 +662,15 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     }
 
     const bindGroupEntry = program.entries[config.bind![0]];
-    if (!bindGroupEntry || bindGroupEntry.kind !== "bindGroup" || bindGroupEntry.config.length !== 1) {
+    if (!bindGroupEntry || bindGroupEntry.kind !== "bindGroup" || bindGroupEntry.config.bindings.length !== 1) {
         throw new Error("The current preview runner expects its bind group to contain exactly one uniform buffer.");
     }
 
-    const uniformBufferName = bindGroupEntry.config[0];
+    const uniformBufferName = bindGroupEntry.config.bindings[0];
     const uniformBuffer = program.entries[uniformBufferName];
     if (
         !uniformBuffer ||
-        uniformBuffer.kind !== "uniformBlock" ||
+        uniformBuffer.kind !== "buffer" ||
         uniformBuffer.config.size !== 64 ||
         !uniformBuffer.config.usage?.includes("UNIFORM") ||
         !uniformBuffer.config.usage?.includes("COPY_DST")
@@ -685,11 +683,11 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     const infoWrites = program.commandBuffer.commands.filter(command =>
         command.kind === "writeBuffer" &&
         command.config.dst === uniformBufferName &&
-        command.config.data === "$info"
+        command.config.data === "$uniforms"
     );
     if (infoWrites.length !== 1) {
         throw new Error(
-            'Add exactly one command with data: "$info" and dst: "' + uniformBufferName +
+            'Add exactly one command with data: "$uniforms" and dst: "' + uniformBufferName +
             '" to update the built-in uniform buffer each frame.'
         );
     }
@@ -750,7 +748,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
 
     return {
         draw,
-        drawMode: pipeline.primitive?.topology ?? "triangle-list",
+        drawMode: pipeline.topology ?? "triangle-list",
         resolutionScale: canvas.resolution_scale ?? 1,
         canvasSize: canvas.size ?? "100%",
         canvasFormat,
