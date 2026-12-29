@@ -224,7 +224,7 @@ html, body {
             return;
         }
 
-        const format = options.canvasFormat === "preferred"
+        const format = options.canvasFormat === "$preferred"
             ? navigator.gpu.getPreferredCanvasFormat()
             : options.canvasFormat;
         context.configure({ device, format, alphaMode: "opaque" });
@@ -354,6 +354,14 @@ html, body {
 
             try {
                 const rect = canvas.getBoundingClientRect();
+                if (options.frameInterval === 0 && playbackFrame > 0) {
+                    status.textContent = "Command buffer completed once.";
+                    return;
+                }
+                if (options.frameInterval > 1 && playbackFrame % options.frameInterval !== 0) {
+                    frame = requestAnimationFrame(draw);
+                    return;
+                }
                 // Apply the selected scale on top of the display's native device-pixel ratio.
                 const devicePixelRatio = window.devicePixelRatio || 1;
                 const requestedPixelRatio = devicePixelRatio * resolutionScale;
@@ -434,7 +442,7 @@ html, body {
                 return;
             }
 
-            frame = requestAnimationFrame(draw);
+            if (options.frameInterval !== 0 || playbackFrame === 0) frame = requestAnimationFrame(draw);
         };
 
         status.textContent = "0 FPS · 0 frames · 0.0 s";
