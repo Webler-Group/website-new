@@ -208,6 +208,7 @@ html, body {
         });
         let frame = 0;
         let playbackFrame = 0;
+        let schedulerFrame = 0;
         let disposed = false;
         device.lost.then(info => {
             if (info.reason !== "destroyed") {
@@ -358,7 +359,7 @@ html, body {
                     status.textContent = "Command buffer completed once.";
                     return;
                 }
-                if (options.frameInterval > 1 && playbackFrame % options.frameInterval !== 0) {
+                if (options.frameInterval > 1 && schedulerFrame++ % options.frameInterval !== 0) {
                     frame = requestAnimationFrame(draw);
                     return;
                 }
