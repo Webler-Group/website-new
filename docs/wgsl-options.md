@@ -34,7 +34,6 @@ Queue writes and copies are command-buffer commands too; they do not need a sepa
 - Objects with `code` identify shader modules. `$editor0` references the first editor source; future editors will be exposed as `$editor1`, etc.
 - Bind groups use an object containing a `bindings` array and a `layout` pipeline reference. The order of `bindings` defines binding indexes; the order of bind-group references in a pass defines group indexes. No WGSL reflection is required to assign those indexes.
 - The parser validates references between entries: pipeline stages must reference shader modules, bind groups must reference valid resources and a pipeline layout, and commands must reference entries of the required kinds. When exactly one pipeline exists, an omitted bind-group `layout` is filled with that pipeline's label.
-- If a bind group's `layout` is omitted and there is exactly one pipeline, that pipeline is selected automatically. Otherwise, specify its pipeline label. The pipeline's WebGPU automatic layout is used to obtain the bind-group layout.
 
 ## Runtime references
 
