@@ -19,7 +19,7 @@ The parser creates runtime-only `id`, `label`, and `kind` metadata from each key
 
 ## Command order and bind groups
 
-The `commands` object is an ordered mapping. Its property order is the order in which commands are recorded. `rate` is reserved command-buffer scheduling metadata; the current preview accepts `0`, meaning normal animation-frame cadence.
+The `commands` object is an ordered mapping. Its property order is the order in which commands are recorded. `rate` is reserved command-buffer scheduling metadata. The current preview accepts only `0`; the meaning of non-zero values has not yet been defined.
 
 Recognized command shapes are inferred from their properties:
 
@@ -28,7 +28,7 @@ Recognized command shapes are inferred from their properties:
 - `data` + `dst`: buffer write.
 - `src` + `dst`: buffer copy.
 
-A bind group is a one-dimensional array of resource-name references. The order of bind-group references in a command's `bind` array determines the bind-group index. The order of resource references inside a bind group determines the binding index. Those positions must match the corresponding WGSL `@group` and `@binding` declarations.
+A bind group is a one-dimensional array of resource-name references. The arrays express membership, not user-authored numeric binding indexes. WGSL resource variable names are the identifiers used to match entries, and WGSL reflection will determine their `@group` and `@binding` positions. The current single-pass preview only supports its built-in group 0, binding 0 uniform buffer; general reflection-driven bind-group construction is a later renderer step.
 
 ## Automatically derived properties
 
@@ -40,7 +40,7 @@ Omit a property when the renderer can derive it without ambiguity. Examples incl
 - The render primitive topology when omitted (defaults to `"triangle-list"`).
 - Attachment `loadOp`, `storeOp`, and `clearValue` when omitted (defaults to `"clear"`, `"store"`, and opaque black).
 - Canvas CSS size and resolution scale when omitted (defaults to `"100%"` and `1`).
-- Texture and buffer usage flags when enough information is available from their consumers and producers.
+- GPU descriptor labels and values that can be obtained from the referenced resources or the browser's preferred canvas format. Resource usage inference is planned for the renderer's resource-planning stage; it is not yet performed by this initial schema parser.
 
 An automatically derived value is an implementation detail, not authored configuration: it should be documented, shown as derived in any future inspector, and excluded when the JSON is saved.
 
