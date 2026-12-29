@@ -246,16 +246,15 @@ console.log(message);
             ? wgslDevelopmentSource
             : wgslProductionSource,
         cssSource: `{
-    "commands": {
-        "rate": 0,
+    "main command buffer": {
+        "frame_interval": 1,
         "fill uniforms": {
-            "data": "$info",
+            "data": "$uniforms",
             "dst": "u"
         },
         "rendering": {
             "pipeline": "render0",
             "bind": ["our bindings"],
-            "buffers": [],
             "draw": 3,
             "attachments": [
                 {
@@ -268,6 +267,7 @@ console.log(message);
         }
     },
     "render0": {
+        "topology": "triangle-list",
         "vertex": {
             "module": "our shader",
             "entry": "vs_main"
@@ -276,25 +276,25 @@ console.log(message);
             "module": "our shader",
             "entry": "fs_main",
             "targets": [
-                { "format": "presentation" }
+                { "format": "$presentation" }
             ]
-        },
-        "primitive": {
-            "topology": "triangle-list"
         }
     },
     "our shader": {
-        "code": "editor 1"
+        "code": "$editor0"
     },
     "u": {
         "size": 64,
         "usage": ["UNIFORM", "COPY_DST"]
     },
-    "our bindings": ["u"],
+    "our bindings": {
+        "layout": "render0",
+        "bindings": ["u"]
+    },
     "canvas": {
         "size": "100%",
         "resolution_scale": 1,
-        "format": "preferred"
+        "format": "$preferred"
     }
 }`,
         jsSource: ""
