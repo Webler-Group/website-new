@@ -42,7 +42,7 @@ const RuntimeReferenceSchema = z.string().regex(
 
 const PositiveIntegerSchema = z.number().int().positive();
 const NonNegativeIntegerSchema = z.number().int().min(0);
-const TextureFormatSchema = z.enum(TEXTURE_FORMATS);
+const TextureFormatSchema = z.union([z.enum(TEXTURE_FORMATS), z.enum(["$preferred", "$presentation"])]);
 const BufferUsageSchema = z.enum(BUFFER_USAGES);
 const TextureUsageSchema = z.enum(TEXTURE_USAGES);
 
@@ -90,7 +90,7 @@ const CanvasSizeSchema = z.string().regex(
 const CanvasSchema = z.strictObject({
     size: CanvasSizeSchema.optional(),
     resolution_scale: z.union([z.literal(2), z.literal(1), z.literal(0.5), z.literal(0.25), z.literal(0.125)]).optional(),
-    format: z.union([z.literal("preferred"), TextureFormatSchema]).optional()
+    format: z.union([z.literal("$preferred"), TextureFormatSchema]).optional()
 });
 
 const SamplerSchema = z.strictObject({
@@ -131,7 +131,7 @@ const VertexStageSchema = z.strictObject({
 });
 
 const FragmentTargetSchema = z.strictObject({
-    format: z.union([z.literal("presentation"), TextureFormatSchema])
+    format: z.union([z.literal("$presentation"), TextureFormatSchema])
 });
 
 const FragmentStageSchema = z.strictObject({
@@ -322,7 +322,7 @@ export interface ShaderPreviewOptions {
     drawMode: (typeof TOPOLOGIES)[number];
     resolutionScale: (typeof RESOLUTION_SCALES)[number];
     canvasSize: string;
-    canvasFormat: "preferred" | (typeof TEXTURE_FORMATS)[number];
+    canvasFormat: "$preferred" | (typeof TEXTURE_FORMATS)[number];
     clearValue: [number, number, number, number];
     loadOp: "load" | "clear";
     storeOp: "store" | "discard";
@@ -373,6 +373,10 @@ function namedEntry<K extends ProgramEntryKind, T>(
 
 function parseNamedEntry(label: string, value: unknown): ProgramEntry {
     if (Array.isArray(value)) {
+        throw new Error('Bind group "' + label + '" must define both layout and bindings.');
+    }
+
+    if ("bindings" in value) {
         return namedEntry(label, "bindGroup", parseWithSchema(BindGroupSchema, value, label));
     }
 
@@ -724,9 +728,9 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
 
     // Derived defaults are applied only to the runtime view. They are not written
     // into the source JSON, so saving the options preserves only authored values.
-    const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "presentation";
-    let canvasFormat = canvas.format ?? "preferred";
-    if (targetFormat !== "presentation") {
+    const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "$presentation";
+    let canvasFormat = canvas.format ?? "$preferred";
+    if (targetFormat !== "$presentation") {
         if (canvasFormat !== "preferred" && canvasFormat !== targetFormat) {
             throw new Error("The pipeline target format must match the canvas format.");
         }
