@@ -73,8 +73,8 @@ function resolveCanvasFormat(
         addIssue(ctx, ["canvas", "format"], "The preview canvas cannot use multiple fragment-target formats.");
     }
 
-    if (inferredFormats.size === 1) {
-        const inferredFormat = [...inferredFormats][0];
+    const inferredFormat = inferredFormats.values().next().value;
+    if (inferredFormat !== undefined) {
         if (configuredFormat !== "$preferred" && configuredFormat !== inferredFormat) {
             addIssue(
                 ctx,
@@ -281,7 +281,7 @@ function validateRenderCommand(
                 addIssue(ctx, [...path, "indexBuffer"], "The index-buffer byte range is invalid or misaligned.");
             }
 
-            if (indexedDraw) {
+            if (indexedDraw && typeof draw !== "number" && "indexCount" in draw) {
                 const firstIndex = draw.firstIndex ?? 0;
                 if ((firstIndex + draw.indexCount) * alignment > byteRange) {
                     addIssue(ctx, [...path, "draw"], "The indexed draw reads beyond the declared index-buffer range.");
