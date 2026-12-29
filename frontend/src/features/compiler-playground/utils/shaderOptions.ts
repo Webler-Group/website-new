@@ -594,6 +594,22 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
         entries[label] = parseNamedEntry(label, value);
     }
 
+    const pipelineNames = Object.entries(entries)
+        .filter(([, entry]) => entry.kind === "renderPipeline" || entry.kind === "computePipeline")
+        .map(([name]) => name);
+    for (const [name, entry] of Object.entries(entries)) {
+        if (entry.kind !== "bindGroup") continue;
+        const layout = entry.config.layout;
+        if (layout === undefined) {
+            if (pipelineNames.length !== 1) {
+                throw new Error("Bind group " + name + " must specify layout when the program has zero or multiple pipelines.");
+            }
+            entry.config.layout = pipelineNames[0];
+        } else if (!pipelineNames.includes(layout)) {
+            throw new Error("Bind group " + name + " references unknown pipeline " + layout + ".");
+        }
+    }
+
     const frameInterval = parseWithSchema(
         z.number().int().min(0),
         commandBufferObject.frame_interval ?? 1,
@@ -759,6 +775,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     }
 
     return {
+        frameInterval: program.commandBuffer.config.frame_interval,
         draw,
         drawMode: pipeline.topology ?? "triangle-list",
         resolutionScale: canvas.resolution_scale ?? 1,
