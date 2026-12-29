@@ -1,78 +1,75 @@
 # WGSL playground options
 
-The WGSL playground options are a JSON description of a WebGPU program. The shape intentionally resembles WebGPU descriptors and command recording, while allowing the renderer to derive fields that are unambiguous from the surrounding configuration.
+The options document is a label-keyed description of a WebGPU program. Top-level labels identify resources, pipelines, shader modules, bind groups, and command buffers. The parser derives internal IDs, labels, and kinds; those are runtime metadata and are not written into the JSON.
 
-## Names and inferred entry kinds
+## Command buffers
 
-Top-level object keys are user-facing labels and reference names. Do not add `type`, `id`, or `label` properties to ordinary entries:
+A command buffer is inferred from its contents; its top-level key is an ordinary user label, not a reserved `commands` key. Its commands execute in JSON property order.
 
-- An object with `vertex` is inferred as a render pipeline.
-- An object with `compute` is inferred as a compute pipeline.
-- An object with `code` is inferred as a shader module.
-- An object with numeric `size` is inferred as a buffer. A buffer whose usage includes `UNIFORM` is internally identified as a uniform block.
-- An object with texture descriptor properties such as `format` or `source` is inferred as a texture.
-- The reserved `canvas` entry describes the preview surface.
-- An array of entry-name strings is inferred as a bind group.
-- An object with sampler properties is inferred as a sampler.
+`frame_interval` controls scheduling:
 
-The parser creates runtime-only `id`, `label`, and `kind` metadata from each key and its properties. These fields are not added to the user's JSON and must not be serialized back into it. GPU descriptor labels are derived from the corresponding key.
+- `0`: execute once during initialization.
+- `1`: execute every animation frame.
+- `N`: execute every Nth animation frame.
 
-## Command order and bind groups
+The default is `1`. This is an interval measured in frames, not a frequency in hertz.
 
-The `commands` object is an ordered mapping. Its property order is the order in which commands are recorded. `rate` is reserved command-buffer scheduling metadata. The current preview accepts only `0`; the meaning of non-zero values has not yet been defined.
-
-Recognized command shapes are inferred from their properties:
+Command kinds are inferred from their descriptor properties:
 
 - `pipeline` + `workgroups`: compute pass.
 - `pipeline` + `draw` + `attachments`: render pass.
-- `data` + `dst`: buffer write.
-- `src` + `dst`: buffer copy.
+- `data` + `dst`: queue buffer write.
+- `src` + `dst`: buffer copy command.
 
-A bind group is a one-dimensional array of resource-name references. The arrays express membership, not user-authored numeric binding indexes. WGSL resource variable names are the identifiers used to match entries, and WGSL reflection will determine their `@group` and `@binding` positions. The current single-pass preview only supports its built-in group 0, binding 0 uniform buffer; general reflection-driven bind-group construction is a later renderer step.
+Queue writes and copies are command-buffer commands too; they do not need a separate top-level command collection.
 
-## Automatically derived properties
+## Resources and pipelines
 
-Omit a property when the renderer can derive it without ambiguity. Examples include:
-
-- Resource, command, pipeline, and shader-module labels.
-- Runtime-only IDs and inferred entry kinds.
-- The canvas format when set to `"preferred"`.
-- The render primitive topology when omitted (defaults to `"triangle-list"`).
-- Attachment `loadOp`, `storeOp`, and `clearValue` when omitted (defaults to `"clear"`, `"store"`, and opaque black).
-- Canvas CSS size and resolution scale when omitted (defaults to `"100%"` and `1`).
-- GPU descriptor labels and values that can be obtained from the referenced resources or the browser's preferred canvas format. Resource usage inference is planned for the renderer's resource-planning stage; it is not yet performed by this initial schema parser.
-
-An automatically derived value is an implementation detail, not authored configuration: it should be documented, shown as derived in any future inspector, and excluded when the JSON is saved.
+- Numeric `size` identifies a buffer. Uniform buffers are not a separate resource kind; set the WebGPU `UNIFORM` usage flag when required.
+- Texture descriptors identify textures. The `canvas` entry represents both the preview surface and its renderable texture.
+- Objects with `vertex` or `compute` identify render or compute pipelines.
+- `topology` belongs directly to a render-pipeline descriptor.
+- Objects with `code` identify shader modules. `$editor0` references the first editor source; future editors will be exposed as `$editor1`, etc.
+- Bind groups use an object containing a `bindings` array and a `layout` pipeline reference. The order of `bindings` defines binding indexes; the order of bind-group references in a pass defines group indexes. No WGSL reflection is required to assign those indexes.
+- If a bind group's `layout` is omitted and there is exactly one pipeline, that pipeline is selected automatically. Otherwise, specify its pipeline label. The pipeline's WebGPU automatic layout is used to obtain the bind-group layout.
 
 ## Runtime references
 
-Strings beginning with `$` represent runtime values rather than literal strings. The schema accepts references such as `"$info"` and `"$input"`. Their resolution depends on the command context.
+Runtime values are prefixed with `$`:
 
-For the initial preview path, `"$info"` is the renderer-provided built-in uniform data written to the 64-byte preview uniform buffer. This initial implementation retains the existing preview layout (`time`, `resolution`, `mouse`, `frame`); arbitrary reflected uniform layouts are a later step.
+- `$editor0`: WGSL source in the first editor.
+- `$uniforms`: built-in preview data written by a normal buffer-write command. It contains elapsed time, resolution, and mouse state in the established 64-byte host layout. The trailing frame counter is available at its established offset; shader structs may omit it if they do not use it, while preserving the preceding field offsets.
+- `$preferred`: `navigator.gpu.getPreferredCanvasFormat()`.
+- `$presentation`: the resolved canvas presentation format for a fragment target.
 
-## Initial execution support
+Other not-yet-reserved runtime names are intended to become user input controls (initially sliders). They are not assigned semantics yet.
 
-The schema and reference validation cover render passes, compute passes, buffer writes, and buffer copies. The current preview runner executes the initial single-canvas render configuration with the built-in uniform write. General compute execution, resource allocation, texture uploads, vertex/index buffers, multiple render passes, and arbitrary bind-group construction are incremental renderer work and are not silently treated as implemented merely because the JSON validates.
+## Derived values
+
+The parser/runtime derives IDs, labels, and entry kinds from keys and descriptor shapes. The canvas defaults to CSS size `100%`, resolution scale `1`, and format `$preferred`. A render pipeline defaults to `triangle-list`; render attachments default to `loadOp: "clear"`, `storeOp: "store"`, and opaque-black clear color. Derived values are runtime-only and should not be serialized into the user's options.
+
+## Current execution status
+
+The schema now models named command buffers and recognizes compute passes, render passes, queue writes, and copies. The current preview executor still has a restricted single-canvas render path; it does not yet execute arbitrary compute passes, multiple render passes, arbitrary resource graphs, or all queue commands. Schema recognition must not be mistaken for full runtime support.
 
 ## Example
 
 ```json
 {
-  "commands": {
-    "rate": 0,
+  "main command buffer": {
+    "frame_interval": 1,
     "fill uniforms": {
-      "data": "$info",
+      "data": "$uniforms",
       "dst": "u"
     },
     "rendering": {
       "pipeline": "render0",
-      "bind": ["uniform bindings"],
-      "buffers": [],
+      "bind": ["our bindings"],
       "draw": 3,
       "attachments": [
         {
           "view": "canvas",
-          "clearValue": [0.03, 0.04, 0.06, 1],
+          "clearValue": [0.035, 0.045, 0.06, 1],
           "loadOp": "clear",
           "storeOp": "store"
         }
@@ -80,31 +77,32 @@ The schema and reference validation cover render passes, compute passes, buffer 
     }
   },
   "render0": {
+    "topology": "triangle-list",
     "vertex": {
-      "module": "editor shader",
+      "module": "our shader",
       "entry": "vs_main"
     },
     "fragment": {
-      "module": "editor shader",
+      "module": "our shader",
       "entry": "fs_main",
-      "targets": [{ "format": "presentation" }]
-    },
-    "primitive": {
-      "topology": "triangle-list"
+      "targets": [{ "format": "$presentation" }]
     }
   },
-  "editor shader": {
-    "code": "editor 1"
+  "our shader": {
+    "code": "$editor0"
   },
   "u": {
     "size": 64,
     "usage": ["UNIFORM", "COPY_DST"]
   },
-  "uniform bindings": ["u"],
+  "our bindings": {
+    "layout": "render0",
+    "bindings": ["u"]
+  },
   "canvas": {
     "size": "100%",
     "resolution_scale": 1,
-    "format": "preferred"
+    "format": "$preferred"
   }
 }
 ```
