@@ -48,13 +48,13 @@ Other not-yet-reserved runtime names are intended to become user input controls 
 
 ## Derived values
 
-The parser/runtime derives IDs, labels, and entry kinds from keys and descriptor shapes. The canvas defaults to CSS size `100%`, resolution scale `1`, and format `$preferred`. A render pipeline defaults to `triangle-list`; render attachments default to `loadOp: "clear"`, `storeOp: "store"`, and opaque-black clear color. Derived values are runtime-only and should not be serialized into the user's options.
+The Zod transform derives IDs, labels, and entry kinds from keys and descriptor shapes. The runtime applies presentation defaults directly from the parsed program: canvas CSS size `100%`, resolution scale `1`, and format `$preferred`. A render pipeline defaults to `triangle-list`; render attachments default to `loadOp: "clear"`, `storeOp: "store"`, and opaque-black clear color. These defaults are runtime-only and are not added to the user's options.
 
 ## Execution model
 
-The browser consumes the parsed program directly, prepares it once, then executes the command buffer in its declared JSON order on each scheduled frame. There is no intermediate execution-plan representation.
+The browser consumes the Zod-transformed program directly: its entries remain keyed by their JSON labels, and its single command buffer preserves JSON command order.
 
-Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. Bind groups use the pipeline named by their `layout`; their group index is inferred from their position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes. The Zod parser validates document structure, cross-entry references, and constraints that can be determined from the options alone. At runtime, the executor checks its own supported feature set and resolves browser-dependent values such as the preferred canvas format. Canvas size defaults to `100%`, resolution scale to `1`, and canvas format to `$preferred` when those properties are omitted.
+Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. When a bind group declares `layout`, it must name the pipeline that uses it; otherwise, the command's pipeline identifies the layout. Its group index is inferred from its position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes. The Zod parser validates document structure, cross-entry references, and constraints that can be determined from the options alone. At runtime, the executor checks its own supported feature set and resolves browser-dependent values such as the preferred canvas format. Canvas size defaults to `100%`, resolution scale to `1`, and canvas format to `$preferred` when those properties are omitted.
 
 The executor currently implements:
 
