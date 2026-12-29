@@ -4,7 +4,9 @@ import shaderCommandExecutorSource from "../runtime/shaderCommandExecutor.js?raw
 import shaderRuntimeSource from "../runtime/shaderRuntime.js?raw";
 import { parseShaderOptions } from "./shaderOptions";
 
-
+// WebOutput injects one inline classic script into a sandboxed srcdoc.
+// Keep the runtime in ordinary JS files and concatenate their source here,
+// rather than loading modules from the iframe at runtime.
 const shaderRuntimeBundle = [
     shaderGpuResourcesSource,
     shaderInputSource,

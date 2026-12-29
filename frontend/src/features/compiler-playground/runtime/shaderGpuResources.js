@@ -294,21 +294,21 @@ const createShaderGpuResources = ({
     }
 
     function destroy() {
-    for (const buffer of buffers.values()) buffer.destroy();
-    for (const texture of textures.values()) texture.destroy();
-    for (const bitmap of textureBitmaps.values()) bitmap.close();
+        for (const buffer of buffers.values()) buffer.destroy();
+        for (const texture of textures.values()) texture.destroy();
+        for (const bitmap of textureBitmaps.values()) bitmap.close();
     }
 
     return {
-    buffers,
-    textures,
-    outputTextureNames,
-    pipelines,
-    bindGroups,
-    getEntry,
-    prepareProgram,
-    textureObject,
-    recreateOutputTextures,
-    destroy
+        buffers,
+        textures,
+        outputTextureNames,
+        pipelines,
+        bindGroups,
+        getEntry,
+        prepareProgram,
+        textureObject,
+        recreateOutputTextures,
+        destroy
     };
 };

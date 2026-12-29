@@ -63,11 +63,11 @@ const createShaderInput = ({ canvas, shaderStartTime, getPlaybackFrame }) => {
     }
 
     function destroy() {
-    canvas.removeEventListener("pointerdown", handlePointerDown);
-    canvas.removeEventListener("pointermove", handlePointerMove);
-    canvas.removeEventListener("pointerup", handlePointerUp);
-    canvas.removeEventListener("pointercancel", handlePointerUp);
-    canvas.removeEventListener("lostpointercapture", handleLostPointerCapture);
+        canvas.removeEventListener("pointerdown", handlePointerDown);
+        canvas.removeEventListener("pointermove", handlePointerMove);
+        canvas.removeEventListener("pointerup", handlePointerUp);
+        canvas.removeEventListener("pointercancel", handlePointerUp);
+        canvas.removeEventListener("lostpointercapture", handleLostPointerCapture);
     }
 
     return { uniformData, updateUniforms, destroy };
