@@ -331,6 +331,12 @@ export interface ShaderPreviewOptions {
     vertexEntry: string;
     fragmentEntry: string;
     uniformBufferName: string;
+    shaderModuleLabel: string;
+    pipelineLabel: string;
+    uniformBufferLabel: string;
+    bindGroupLabel: string;
+    canvasLabel: string;
+    renderCommandLabel: string;
 }
 
 const rootSchema = z.record(z.string(), z.unknown());
@@ -704,6 +710,9 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     const canvasEntry = program.entries.canvas;
     const canvas: CanvasConfig = canvasEntry?.kind === "canvas" ? canvasEntry.config : {};
     const attachment = config.attachments.find(item => item.view === "canvas")!;
+
+    // Derived defaults are applied only to the runtime view. They are not written
+    // into the source JSON, so saving the options preserves only authored values.
     const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "presentation";
     let canvasFormat = canvas.format ?? "preferred";
     if (targetFormat !== "presentation") {
@@ -750,6 +759,12 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         storeOp: attachment.storeOp ?? "store",
         vertexEntry: pipeline.vertex.entry,
         fragmentEntry: pipeline.fragment.entry,
-        uniformBufferName
+        uniformBufferName,
+        shaderModuleLabel: moduleEntry.label,
+        pipelineLabel: pipelineEntry.label,
+        uniformBufferLabel: uniformBuffer.label,
+        bindGroupLabel: bindGroupEntry.label,
+        canvasLabel: canvasEntry?.label ?? "canvas",
+        renderCommandLabel: renderCommand.label
     };
 }
