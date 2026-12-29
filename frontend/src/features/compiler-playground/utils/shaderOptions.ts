@@ -213,7 +213,7 @@ function expectEntry(
 function validateCommandBindGroups(
     entries: Record<string, ProgramEntry>,
     commandBuffer: NamedProgramEntry<"commandBuffer", CommandBufferConfig>,
-    command: ProgramCommand,
+    command: Extract<ProgramCommand, { kind: "computePass" | "renderPass" }>,
     pipeline: string,
     ctx: z.RefinementCtx
 ): void {
