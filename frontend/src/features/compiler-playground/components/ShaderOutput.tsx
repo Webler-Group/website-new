@@ -289,10 +289,15 @@ html, body {
             ]);
         }
 
-        function textureUsage(config) {
-            return flagsForUsage(config.usage, GPUTextureUsage, [
-                "COPY_DST", "TEXTURE_BINDING", "RENDER_ATTACHMENT"
-            ]);
+        function textureUsage(name, config) {
+            const inferredUsage = ["TEXTURE_BINDING"];
+            if (config.source && config.source.type === "url") inferredUsage.push("COPY_DST");
+            const usedAsAttachment = plan.commands.some(command =>
+                command.kind === "renderPass" &&
+                command.config.attachments.some(attachment => attachment.view === name)
+            );
+            if (usedAsAttachment) inferredUsage.push("RENDER_ATTACHMENT");
+            return flagsForUsage(config.usage, GPUTextureUsage, inferredUsage);
         }
 
         async function createBuffer(name, config) {
@@ -349,7 +354,7 @@ html, body {
                 label: name,
                 size,
                 format: config.format || "rgba8unorm",
-                usage: textureUsage(config),
+                usage: textureUsage(name, config),
                 dimension: config.dimension || "2d",
                 mipLevelCount: config.mipLevelCount || 1,
                 sampleCount: config.sampleCount || 1

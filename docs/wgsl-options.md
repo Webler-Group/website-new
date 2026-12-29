@@ -59,7 +59,7 @@ The executor currently implements:
 - Queue buffer writes from numeric arrays (interpreted as `f32` values) or `$uniforms`.
 - Buffer-to-buffer copies.
 - Compute passes, including pipeline selection, bind groups, and workgroup dispatch.
-- Render passes with multiple color attachments, vertex buffers, optional index buffers, and indexed or non-indexed draws.
+- Render passes with multiple color attachments, vertex buffers, optional index buffers, and indexed or non-indexed draws. Indexed draws specify `indexBuffer: { "buffer": "indices", "format": "uint16" }`; the optional `offset` and `size` describe its byte range.
 - Buffer initialization from numeric data or a URL, and texture initialization from an image URL.
 - Offscreen textures sized explicitly or to `"output"`. Output-sized textures are recreated when the preview drawing buffer changes size.
 

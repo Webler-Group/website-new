@@ -314,7 +314,7 @@ export type ProgramCommand =
     | { id: string; label: string; kind: "copyBuffer"; config: CopyBufferCommandConfig };
 
 export interface CommandBufferConfig {
-    /** Scheduling metadata. The current preview only accepts zero. */
+    /** Zero runs once; positive values run every N animation frames. */
     frame_interval: number;
     /** Commands are kept in JSON property order. */
     commands: ProgramCommand[];
@@ -506,12 +506,16 @@ function validateReferences(
             expectEntry(entries, entry.config.compute.module, ["shaderModule"], '"' + label + '".compute.module');
         } else if (entry.kind === "bindGroup") {
             for (const reference of entry.config.bindings) {
-                expectEntry(
+                const resource = expectEntry(
                     entries,
                     reference,
                     ["buffer", "texture", "sampler"],
                     'Bind group "' + label + '"'
                 );
+                if (resource.kind === "texture" && resource.config.usage &&
+                    !resource.config.usage.includes("TEXTURE_BINDING")) {
+                    throw new Error('Texture "' + reference + '" needs TEXTURE_BINDING usage for bind group "' + label + '".');
+                }
             }
         }
     }
@@ -641,6 +645,13 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
 export function createShaderExecutionPlan(program: ShaderProgramOptions): ShaderExecutionPlan {
     const { entries, commandBuffer } = program;
     const commands = commandBuffer.config.commands;
+
+    for (const [name, entry] of Object.entries(entries)) {
+        if (entry.kind === "texture" && entry.config.source?.type === "url" &&
+            entry.config.usage && !entry.config.usage.includes("COPY_DST")) {
+            throw new Error('Image-backed texture "' + name + '" needs COPY_DST usage.');
+        }
+    }
     const canvasEntries = Object.values(entries).filter(
         (entry): entry is Extract<ProgramEntry, { kind: "canvas" }> => entry.kind === "canvas"
     );
@@ -660,6 +671,30 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
     }
 
     let canvasFormat = canvas.format ?? "$preferred";
+    // If a fragment target explicitly chooses a format for the canvas, use that
+    // format unless the canvas descriptor has already chosen a different one.
+    const explicitCanvasFormats = new Set<string>();
+    for (const command of commands) {
+        if (command.kind !== "renderPass") continue;
+        const pipelineEntry = entries[command.config.pipeline];
+        if (!pipelineEntry || pipelineEntry.kind !== "renderPipeline" || !pipelineEntry.config.fragment?.targets) continue;
+        command.config.attachments.forEach((attachment, index) => {
+            if (entries[attachment.view]?.kind !== "canvas") return;
+            const targetFormat = pipelineEntry.config.fragment!.targets![index]?.format;
+            if (targetFormat && targetFormat !== "$presentation") explicitCanvasFormats.add(targetFormat);
+        });
+    }
+    if (explicitCanvasFormats.size > 1) {
+        throw new Error("The preview canvas cannot be configured to multiple fragment-target formats.");
+    }
+    if (explicitCanvasFormats.size === 1) {
+        const explicitFormat = [...explicitCanvasFormats][0] as (typeof TEXTURE_FORMATS)[number];
+        if (canvas.format && canvas.format !== "$preferred" && canvas.format !== explicitFormat) {
+            throw new Error("The pipeline target format must match the canvas format.");
+        }
+        if (!canvas.format || canvas.format === "$preferred") canvasFormat = explicitFormat;
+    }
+
     const bindGroupUses = new Map<string, { pipeline: string; index: number }>();
     const pipelineTargetFormats = new Map<string, string>();
 
@@ -702,7 +737,7 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
                 throw new Error('Command "' + command.label + '" has a write offset that is not 4-byte aligned.');
             }
             if (command.config.data === "$uniforms") {
-                if (target.config.size < 64 || (target.config.usage && !target.config.usage.includes("COPY_DST"))) {
+                if (offset + 64 > target.config.size || (target.config.usage && !target.config.usage.includes("COPY_DST"))) {
                     throw new Error(
                         'The "$uniforms" destination "' + command.config.dst +
                         '" must be at least 64 bytes and allow COPY_DST.'
@@ -788,13 +823,23 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
                     throw new Error('Indexed draw "' + command.label + '" requires an indexBuffer descriptor.');
                 }
                 const alignment = command.config.indexBuffer.format === "uint16" ? 2 : 4;
-                if ((command.config.indexBuffer.offset ?? 0) % alignment !== 0) {
+                const indexEntry = entries[command.config.indexBuffer.buffer];
+                const indexOffset = command.config.indexBuffer.offset ?? 0;
+                if (indexOffset % alignment !== 0) {
                     throw new Error('Indexed draw "' + command.label + '" has a misaligned index-buffer offset.');
                 }
-                const indexEntry = entries[command.config.indexBuffer.buffer];
-                if (indexEntry?.kind === "buffer" && indexEntry.config.usage &&
-                    !indexEntry.config.usage.includes("INDEX")) {
-                    throw new Error('Index buffer "' + command.config.indexBuffer.buffer + '" needs INDEX usage.');
+                if (indexEntry?.kind === "buffer") {
+                    const indexSize = command.config.indexBuffer.size;
+                    if (indexOffset > indexEntry.config.size ||
+                        (indexSize !== undefined && (
+                            indexSize % alignment !== 0 ||
+                            indexOffset + indexSize > indexEntry.config.size
+                        ))) {
+                        throw new Error('Indexed draw "' + command.label + '" has an invalid index-buffer range.');
+                    }
+                    if (indexEntry.config.usage && !indexEntry.config.usage.includes("INDEX")) {
+                        throw new Error('Index buffer "' + command.config.indexBuffer.buffer + '" needs INDEX usage.');
+                    }
                 }
             } else if (command.config.indexBuffer) {
                 throw new Error('Render command "' + command.label + '" declares an index buffer but uses a non-indexed draw.');
@@ -864,30 +909,6 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
                 entry.config.code + '". Only "$editor0" is currently available.'
             );
         }
-    }
-
-    // If a fragment target explicitly chooses a format for the canvas, use that
-    // format unless the canvas descriptor has already chosen a different one.
-    const explicitCanvasFormats = new Set<string>();
-    for (const command of commands) {
-        if (command.kind !== "renderPass") continue;
-        const pipelineEntry = entries[command.config.pipeline];
-        if (!pipelineEntry || pipelineEntry.kind !== "renderPipeline" || !pipelineEntry.config.fragment?.targets) continue;
-        command.config.attachments.forEach((attachment, index) => {
-            if (entries[attachment.view]?.kind !== "canvas") return;
-            const targetFormat = pipelineEntry.config.fragment!.targets![index]?.format;
-            if (targetFormat && targetFormat !== "$presentation") explicitCanvasFormats.add(targetFormat);
-        });
-    }
-    if (explicitCanvasFormats.size > 1) {
-        throw new Error("The preview canvas cannot be configured to multiple fragment-target formats.");
-    }
-    if (explicitCanvasFormats.size === 1) {
-        const explicitFormat = [...explicitCanvasFormats][0] as (typeof TEXTURE_FORMATS)[number];
-        if (canvas.format && canvas.format !== "$preferred" && canvas.format !== explicitFormat) {
-            throw new Error("The pipeline target format must match the canvas format.");
-        }
-        if (!canvas.format || canvas.format === "$preferred") canvasFormat = explicitFormat;
     }
 
     return {
