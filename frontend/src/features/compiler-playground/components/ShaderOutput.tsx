@@ -231,7 +231,7 @@ html, body {
 
         status.textContent = "Compiling WGSL…";
         const shaderModule = device.createShaderModule({
-            label: "User WGSL Shader Module",
+            label: options.shaderModuleLabel,
             code: shaderSource
         });
         const info = await shaderModule.getCompilationInfo();
@@ -242,7 +242,7 @@ html, body {
 
         // All shader stages can read this single uniform block at group 0, binding 0.
         const uniformBindGroupLayout = device.createBindGroupLayout({
-            label: "WGSL Uniform Bind Group Layout",
+            label: options.bindGroupLabel + " Layout",
             entries: [{
                 binding: 0,
                 visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
@@ -250,7 +250,7 @@ html, body {
             }]
         });
         const pipelineLayout = device.createPipelineLayout({
-            label: "WGSL Preview Pipeline Layout",
+            label: options.pipelineLabel + " Layout",
             bindGroupLayouts: [uniformBindGroupLayout]
         });
 
@@ -258,7 +258,7 @@ html, body {
         let pipeline;
         try {
             pipeline = await device.createRenderPipelineAsync({
-                label: "WGSL Preview Render Pipeline",
+                label: options.pipelineLabel,
                 layout: pipelineLayout,
                 vertex: { module: shaderModule, entryPoint: options.vertexEntry },
                 fragment: {
@@ -276,12 +276,12 @@ html, body {
         // WGSL layout: time at byte 0, resolution at 16, mouse at 32, and frame at 48.
         // The struct is rounded up to 64 bytes to satisfy uniform-buffer alignment.
         const uniformBuffer = device.createBuffer({
-            label: "WGSL Preview Uniform Buffer",
+            label: options.uniformBufferLabel,
             size: 64,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
         const uniformBindGroup = device.createBindGroup({
-            label: "WGSL Preview Uniform Bind Group",
+            label: options.bindGroupLabel,
             layout: uniformBindGroupLayout,
             entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
         });
@@ -386,10 +386,10 @@ html, body {
                     label: "WGSL Preview Command Encoder"
                 });
                 const pass = encoder.beginRenderPass({
-                    label: "WGSL Preview Render Pass",
+                    label: options.renderCommandLabel,
                     colorAttachments: [{
                         view: context.getCurrentTexture().createView({
-                            label: "WGSL Preview Canvas Texture View"
+                            label: options.canvasLabel + " Texture View"
                         }),
                         clearValue: {
                             r: options.clearValue[0],
