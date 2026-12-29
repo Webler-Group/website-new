@@ -265,7 +265,7 @@ html, body {
         // The struct is rounded up to 64 bytes to satisfy uniform-buffer alignment.
         const uniformBuffer = device.createBuffer({
             label: options.uniformBufferLabel,
-            size: 64,
+            size: options.uniformBufferSize,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
         });
         // WebGPU derives the bind-group layout from the pipeline's shader interface.
