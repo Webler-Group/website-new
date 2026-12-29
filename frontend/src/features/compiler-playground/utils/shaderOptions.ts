@@ -89,7 +89,7 @@ const CanvasSizeSchema = z.string().regex(
 
 const CanvasSchema = z.strictObject({
     size: CanvasSizeSchema.optional(),
-    resolution_scale: z.union(RESOLUTION_SCALES).optional(),
+    resolution_scale: z.union([z.literal(2), z.literal(1), z.literal(0.5), z.literal(0.25), z.literal(0.125)]).optional(),
     format: z.union([z.literal("preferred"), TextureFormatSchema]).optional()
 });
 
@@ -377,7 +377,7 @@ function parseNamedEntry(label: string, value: unknown): ProgramEntry {
     if (
         label === "canvas" ||
         "resolution_scale" in value ||
-        (typeof value.size === "string" && "format" in value)
+        (typeof value.size === "string" && CanvasSizeSchema.safeParse(value.size).success && "format" in value)
     ) {
         return namedEntry(label, "canvas", parseWithSchema(CanvasSchema, value, label));
     }
@@ -393,8 +393,10 @@ function parseNamedEntry(label: string, value: unknown): ProgramEntry {
         const config = parseWithSchema(BufferSchema, value, label);
         // Uniform blocks are still GPU buffers. Their semantic role is inferred
         // from the declared usage (and can later be refined by WGSL reflection).
-        const kind = config.usage?.includes("UNIFORM") ? "uniformBlock" : "buffer";
-        return namedEntry(label, kind, config);
+        if (config.usage?.includes("UNIFORM")) {
+            return namedEntry(label, "uniformBlock", config);
+        }
+        return namedEntry(label, "buffer", config);
     }
 
     if ("format" in value || "source" in value || Array.isArray(value.size)) {
@@ -672,7 +674,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     }
 
     const canvasEntry = program.entries.canvas;
-    const canvas = canvasEntry?.kind === "canvas" ? canvasEntry.config : {};
+    const canvas: CanvasConfig = canvasEntry?.kind === "canvas" ? canvasEntry.config : {};
     const attachment = config.attachments.find(item => item.view === "canvas")!;
     const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "presentation";
     if (targetFormat !== "presentation") {
