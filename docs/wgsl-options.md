@@ -1,10 +1,10 @@
 # WGSL playground options
 
-The options document is a label-keyed description of a WebGPU program. Top-level labels identify resources, pipelines, shader modules, bind groups, and command buffers. The parser derives internal IDs, labels, and kinds; those are runtime metadata and are not written into the JSON.
+The options document is a label-keyed description of a WebGPU program. Top-level labels identify resources, pipelines, shader modules, bind groups, and command buffers. Zod schemas classify and validate each descriptor; the parser derives internal IDs, labels, and kinds as runtime metadata. Those derived fields are not written into the JSON. Descriptor objects are strict: unknown properties are rejected.
 
 ## Command buffers
 
-A command buffer is inferred from its contents; its top-level key is an ordinary user label, not a reserved `commands` key. Its commands execute in JSON property order.
+A command buffer is an object containing one or more named command descriptors. Its top-level key is an ordinary user label, not a reserved `commands` key. Exactly one command buffer must be present, and its commands execute in JSON property order. The optional `frame_interval` property is reserved for scheduling and defaults to `1`; it cannot be used as a command label.
 
 `frame_interval` controls scheduling:
 
@@ -12,7 +12,7 @@ A command buffer is inferred from its contents; its top-level key is an ordinary
 - `1`: execute every animation frame.
 - `N`: execute every Nth animation frame.
 
-The default is `1`. This is an interval measured in frames, not a frequency in hertz.
+This is an interval measured in frames, not a frequency in hertz. A command buffer must contain at least one named command.
 
 Command kinds are inferred from their descriptor properties:
 
@@ -25,12 +25,15 @@ Queue writes and copies are command-buffer commands too; they do not need a sepa
 
 ## Resources and pipelines
 
-- Numeric `size` identifies a buffer. Uniform buffers are not a separate resource kind; set the WebGPU `UNIFORM` usage flag when required.
-- Texture descriptors identify textures. The `canvas` entry represents both the preview surface and its renderable texture.
+- A numeric `size` identifies a buffer. Uniform buffers are not a separate resource kind; set the WebGPU `UNIFORM` usage flag when required.
+- A texture descriptor must define `size` or `source`; specifying only `format` is not enough to identify a texture.
+- The top-level key `canvas` is reserved for the preview surface. Its descriptor represents both the preview surface and its renderable texture; canvas descriptors cannot use another key.
+- A sampler descriptor must define at least one sampler property.
 - Objects with `vertex` or `compute` identify render or compute pipelines.
 - `topology` belongs directly to a render-pipeline descriptor.
 - Objects with `code` identify shader modules. `$editor0` references the first editor source; future editors will be exposed as `$editor1`, etc.
 - Bind groups use an object containing a `bindings` array and a `layout` pipeline reference. The order of `bindings` defines binding indexes; the order of bind-group references in a pass defines group indexes. No WGSL reflection is required to assign those indexes.
+- The parser validates references between entries: pipeline stages must reference shader modules, bind groups must reference valid resources and a pipeline layout, and commands must reference entries of the required kinds. When exactly one pipeline exists, an omitted bind-group `layout` is filled with that pipeline's label.
 - If a bind group's `layout` is omitted and there is exactly one pipeline, that pipeline is selected automatically. Otherwise, specify its pipeline label. The pipeline's WebGPU automatic layout is used to obtain the bind-group layout.
 
 ## Runtime references
@@ -52,7 +55,7 @@ The parser/runtime derives IDs, labels, and entry kinds from keys and descriptor
 
 The browser prepares the normalized program once, then executes the selected command buffer in its declared JSON order on each scheduled frame.
 
-Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. Bind groups use the pipeline named by their `layout`; their group index is inferred from their position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes.
+Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. Bind groups use the pipeline named by their `layout`; their group index is inferred from their position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes. The options parser validates document structure and cross-entry references; the execution-plan stage then checks constraints specific to the current executor, such as supported attachment formats, buffer ranges, and unsupported pipeline features.
 
 The executor currently implements:
 
