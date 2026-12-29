@@ -271,7 +271,8 @@ export type ProgramEntryKind =
     | "texture"
     | "canvas"
     | "sampler"
-    | "bindGroup";
+    | "bindGroup"
+    | "commandBuffer";
 
 export interface NamedProgramEntry<K extends ProgramEntryKind, T> {
     /** Runtime-only identity. It is derived from the JSON key and is not serialized. */
@@ -312,7 +313,7 @@ export interface ShaderProgramOptions {
     commandBuffer: NamedProgramEntry<"commandBuffer", CommandBufferConfig>;
 }
 
-export interface ShaderPreviewOptions {
+export interface ShaderExecutionPlan {
     frameInterval: number;
     draw: {
         vertexCount: number;
@@ -320,7 +321,7 @@ export interface ShaderPreviewOptions {
         firstVertex: number;
         firstInstance: number;
     };
-    drawMode: (typeof TOPOLOGIES)[number];
+    topology: (typeof TOPOLOGIES)[number];
     resolutionScale: (typeof RESOLUTION_SCALES)[number];
     canvasSize: string;
     canvasFormat: "$preferred" | (typeof TEXTURE_FORMATS)[number];
@@ -542,7 +543,7 @@ function validateReferences(
             expectEntry(entries, command.config.dst, ["buffer"], location + ".dst");
         } else if (command.kind === "copyBuffer") {
             expectEntry(entries, command.config.src, ["buffer"], location + ".src");
-            expectEntry(entries, command.config.dst, ["buffer", "uniformBlock"], location + ".dst");
+            expectEntry(entries, command.config.dst, ["buffer"], location + ".dst");
         }
     }
 }
@@ -640,7 +641,7 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
  * built-in uniform block. Other command/resource kinds are parsed and
  * reference-checked here, but their GPU execution is introduced incrementally.
  */
-export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPreviewOptions {
+export function createShaderExecutionPlan(program: ShaderProgramOptions): ShaderExecutionPlan {
     const renderCommands = program.commandBuffer.config.commands.filter(
         command => command.kind === "renderPass"
     );
@@ -777,7 +778,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     return {
         frameInterval: program.commandBuffer.config.frame_interval,
         draw,
-        drawMode: pipeline.topology ?? "triangle-list",
+        topology: pipeline.topology ?? "triangle-list",
         resolutionScale: canvas.resolution_scale ?? 1,
         canvasSize: canvas.size ?? "100%",
         canvasFormat,
