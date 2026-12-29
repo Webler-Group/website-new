@@ -397,13 +397,18 @@ html, body {
                             b: options.clearValue[2],
                             a: options.clearValue[3]
                         },
-                        loadOp: "clear",
-                        storeOp: "store"
+                        loadOp: options.loadOp,
+                        storeOp: options.storeOp
                     }]
                 });
                 pass.setPipeline(pipeline);
                 pass.setBindGroup(0, uniformBindGroup);
-                pass.draw(options.drawCount);
+                pass.draw(
+                    options.draw.vertexCount,
+                    options.draw.instanceCount,
+                    options.draw.firstVertex,
+                    options.draw.firstInstance
+                );
                 pass.end();
                 device.queue.submit([encoder.finish({
                     label: "WGSL Preview Command Buffer"
