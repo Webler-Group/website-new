@@ -1,5 +1,16 @@
+import shaderGpuResourcesSource from "../runtime/shaderGpuResources.js?raw";
+import shaderInputSource from "../runtime/shaderInput.js?raw";
+import shaderCommandExecutorSource from "../runtime/shaderCommandExecutor.js?raw";
 import shaderRuntimeSource from "../runtime/shaderRuntime.js?raw";
 import { parseShaderOptions } from "./shaderOptions";
+
+
+const shaderRuntimeBundle = [
+    shaderGpuResourcesSource,
+    shaderInputSource,
+    shaderCommandExecutorSource,
+    shaderRuntimeSource
+].join("\n\n");
 
 export interface ShaderPreviewDocument {
     html: string;
@@ -137,6 +148,6 @@ export function createShaderPreviewDocument(
     return {
         html,
         css: previewCss,
-        jsSource: shaderRuntimeSource
+        jsSource: shaderRuntimeBundle
     };
 }
