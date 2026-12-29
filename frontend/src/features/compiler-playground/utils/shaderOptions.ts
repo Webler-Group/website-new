@@ -313,6 +313,7 @@ export interface ShaderProgramOptions {
 }
 
 export interface ShaderPreviewOptions {
+    frameInterval: number;
     draw: {
         vertexCount: number;
         instanceCount: number;
@@ -376,12 +377,12 @@ function parseNamedEntry(label: string, value: unknown): ProgramEntry {
         throw new Error('Bind group "' + label + '" must define both layout and bindings.');
     }
 
-    if ("bindings" in value) {
-        return namedEntry(label, "bindGroup", parseWithSchema(BindGroupSchema, value, label));
+    if (!isRecord(value)) {
+        throw new Error('"' + label + '" must be an object descriptor.');
     }
 
-    if (!isRecord(value)) {
-        throw new Error('"' + label + '" must be an object descriptor or an array of resource references.');
+    if ("bindings" in value) {
+        return namedEntry(label, "bindGroup", parseWithSchema(BindGroupSchema, value, label));
     }
 
     if ("code" in value) {
@@ -540,7 +541,7 @@ function validateReferences(
         } else if (command.kind === "writeBuffer") {
             expectEntry(entries, command.config.dst, ["buffer"], location + ".dst");
         } else if (command.kind === "copyBuffer") {
-            expectEntry(entries, command.config.src, ["buffer", "uniformBlock"], location + ".src");
+            expectEntry(entries, command.config.src, ["buffer"], location + ".src");
             expectEntry(entries, command.config.dst, ["buffer", "uniformBlock"], location + ".dst");
         }
     }
@@ -654,7 +655,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     }
 
     const moduleEntry = program.entries[pipeline.vertex.module];
-    if (!moduleEntry || moduleEntry.kind !== "shaderModule" || moduleEntry.config.code !== "editor 1") {
+    if (!moduleEntry || moduleEntry.kind !== "shaderModule" || moduleEntry.config.code !== "$editor0") {
         throw new Error('Shader module "' + pipeline.vertex.module + '" must use code: "editor 1" for the current editor preview.');
     }
 
