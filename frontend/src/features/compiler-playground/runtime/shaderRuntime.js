@@ -199,7 +199,7 @@
             presentationFormat,
             showCompilationErrors
         });
-        const { prepareProgram, recreateOutputTextures } = gpuResources;
+        const { prepareProgram, recreateOutputTextures, outputTextureNames } = gpuResources;
 
         const shaderInput = createShaderInput({
             canvas,
