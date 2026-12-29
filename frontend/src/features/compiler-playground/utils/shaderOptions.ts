@@ -837,6 +837,12 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
                         ))) {
                         throw new Error('Indexed draw "' + command.label + '" has an invalid index-buffer range.');
                     }
+                    const indexElementBytes = alignment;
+                    const byteRange = indexSize ?? (indexEntry.config.size - indexOffset);
+                    const firstIndex = draw.firstIndex ?? 0;
+                    if ((firstIndex + draw.indexCount) * indexElementBytes > byteRange) {
+                        throw new Error('Indexed draw "' + command.label + '" reads beyond its index-buffer range.');
+                    }
                     if (indexEntry.config.usage && !indexEntry.config.usage.includes("INDEX")) {
                         throw new Error('Index buffer "' + command.config.indexBuffer.buffer + '" needs INDEX usage.');
                     }
@@ -871,6 +877,9 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
                 const target = entries[attachment.view];
                 if (!target || (target.kind !== "canvas" && target.kind !== "texture")) {
                     throw new Error('Attachment "' + attachment.view + '" must reference a canvas or texture.');
+                }
+                if (target.kind === "canvas" && canvas.usage && !canvas.usage.includes("RENDER_ATTACHMENT")) {
+                    throw new Error('Canvas "' + attachment.view + '" needs RENDER_ATTACHMENT usage.');
                 }
                 if (target.kind === "texture") {
                     if ((target.config.sampleCount ?? 1) !== 1) {

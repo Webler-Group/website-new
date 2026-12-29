@@ -8,7 +8,7 @@ A command buffer is inferred from its contents; its top-level key is an ordinary
 
 `frame_interval` controls scheduling:
 
-- `0`: execute once during initialization.
+- `0`: execute once after program preparation, on the first animation callback.
 - `1`: execute every animation frame.
 - `N`: execute every Nth animation frame.
 
@@ -66,15 +66,6 @@ The executor currently implements:
 Queue writes are queue operations rather than command-encoder operations. The executor therefore submits any pending encoder segment before issuing a queue write, then continues with a fresh encoder. This preserves the order authored in the command buffer without a separate encoder-manager class.
 
 The following schema features are recognized but not currently executed: depth/stencil render pipeline state, multisampled render pipelines, and numeric runtime references in workgroup dimensions. The presentation canvas is single-sampled. Numeric arrays in `writeBuffer` are written as `f32`; buffer URLs are treated as raw bytes. Image URLs require browser CORS permission.
-
-## Runtime references
-
-- `$editor0`: source in the WGSL editor.
-- `$uniforms`: a 64-byte host buffer containing elapsed time, canvas resolution/aspect ratio, mouse state, and frame number.
-- `$preferred`: the browser's preferred canvas format.
-- `$presentation`: the resolved canvas presentation format.
-
-Other runtime variables are not assigned values yet. Numeric input controls are a later feature; an unresolved runtime reference is reported instead of being silently treated as a value.
 
 ## Example
 
