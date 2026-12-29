@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import WebOutput from "./WebOutput";
-import { parseShaderOptions } from "../utils/shaderOptions";
+import { getShaderPreviewOptions, parseShaderOptions } from "../utils/shaderOptions";
 
 interface ShaderOutputProps {
     source: string;
@@ -110,7 +110,7 @@ html, body {
 
     let options;
     try {
-        options = parseShaderOptions(optionsSource);
+        options = getShaderPreviewOptions(parseShaderOptions(optionsSource));
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const script = `
@@ -130,8 +130,10 @@ html, body {
     const shaderSource = ${escapeScriptValue(source)};
     const options = ${JSON.stringify(options)};
     const canvas = document.getElementById("shader-canvas");
+    canvas.style.width = options.canvasSize;
+    canvas.style.height = options.canvasSize;
     const resolutionScaleSelect = document.getElementById("shader-resolution-scale");
-    let resolutionScale = options.resolution_scale;
+    let resolutionScale = options.resolutionScale;
     resolutionScaleSelect.value = String(resolutionScale);
     resolutionScaleSelect.addEventListener("change", () => {
         const selectedScale = Number(resolutionScaleSelect.value);
@@ -222,7 +224,9 @@ html, body {
             return;
         }
 
-        const format = navigator.gpu.getPreferredCanvasFormat();
+        const format = options.canvasFormat === "preferred"
+            ? navigator.gpu.getPreferredCanvasFormat()
+            : options.canvasFormat;
         context.configure({ device, format, alphaMode: "opaque" });
 
         status.textContent = "Compiling WGSL…";
@@ -256,13 +260,13 @@ html, body {
             pipeline = await device.createRenderPipelineAsync({
                 label: "WGSL Preview Render Pipeline",
                 layout: pipelineLayout,
-                vertex: { module: shaderModule, entryPoint: "vs_main" },
+                vertex: { module: shaderModule, entryPoint: options.vertexEntry },
                 fragment: {
                     module: shaderModule,
-                    entryPoint: "fs_main",
+                    entryPoint: options.fragmentEntry,
                     targets: [{ format }]
                 },
-                primitive: { topology: options.draw_mode }
+                primitive: { topology: options.drawMode }
             });
         } finally {
             const validationError = await device.popErrorScope();
@@ -387,14 +391,19 @@ html, body {
                         view: context.getCurrentTexture().createView({
                             label: "WGSL Preview Canvas Texture View"
                         }),
-                        clearValue: { r: 0.035, g: 0.045, b: 0.06, a: 1 },
+                        clearValue: {
+                            r: options.clearValue[0],
+                            g: options.clearValue[1],
+                            b: options.clearValue[2],
+                            a: options.clearValue[3]
+                        },
                         loadOp: "clear",
                         storeOp: "store"
                     }]
                 });
                 pass.setPipeline(pipeline);
                 pass.setBindGroup(0, uniformBindGroup);
-                pass.draw(options.draw_count);
+                pass.draw(options.drawCount);
                 pass.end();
                 device.queue.submit([encoder.finish({
                     label: "WGSL Preview Command Buffer"
