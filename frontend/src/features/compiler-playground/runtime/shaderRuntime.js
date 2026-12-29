@@ -1,16 +1,3 @@
-
-(() => {
-    document.getElementById("shader-status").textContent = "Shader options are invalid.";
-    document.getElementById("shader-controls").hidden = true;
-    const errorElement = document.getElementById("shader-error");
-    errorElement.textContent = ${escapeScriptValue(message)};
-    errorElement.hidden = false;
-})();
-`;
-        return { html, css, js: script };
-    }
-
-    const script = `
 (async () => {
     const configElement = document.getElementById("shader-config");
     const { editorSource, plan } = JSON.parse(configElement.textContent || "{}");

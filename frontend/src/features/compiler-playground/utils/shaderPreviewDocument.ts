@@ -133,7 +133,7 @@ export function createShaderPreviewDocument(
 
     const config = serializeForHtmlScript({ editorSource: source, plan });
     const configElement = `<script type="application/json" id="shader-config">${config}</script>`;
-    const html = previewHtml.replace("</body>", configElement + "\\n</body>");
+    const html = previewHtml.replace("</body>", configElement + "\n</body>");
 
     return {
         html,
