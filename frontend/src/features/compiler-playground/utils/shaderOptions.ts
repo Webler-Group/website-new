@@ -585,7 +585,7 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
             continue;
         }
         // JavaScript enumerates integer-like object keys numerically, not by source order.
-        if (/^(0|[1-9]\\d*)$/.test(label)) {
+        if (/^(0|[1-9][0-9]*)$/.test(label)) {
             throw new Error('Command labels must be descriptive strings, not integer-like keys, so their JSON order remains unambiguous.');
         }
         commands.push(parseCommand(label, value));
