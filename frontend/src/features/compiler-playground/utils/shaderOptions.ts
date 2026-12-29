@@ -251,13 +251,18 @@ export type RenderPipelineConfig = z.infer<typeof RenderPipelineSchema>;
 export type ComputePipelineConfig = z.infer<typeof ComputePipelineSchema>;
 export type ShaderModuleConfig = z.infer<typeof ShaderModuleSchema>;
 export type BufferConfig = z.infer<typeof BufferSchema>;
+export type UniformBlockConfig = BufferConfig;
 export type TextureConfig = z.infer<typeof TextureSchema>;
 export type CanvasConfig = z.infer<typeof CanvasSchema>;
 export type SamplerConfig = z.infer<typeof SamplerSchema>;
+export type BindGroupConfig = string[];
 export type RenderCommandConfig = z.infer<typeof RenderCommandSchema>;
+export type RenderPassConfig = RenderCommandConfig;
 export type ComputeCommandConfig = z.infer<typeof ComputeCommandSchema>;
+export type ComputePassConfig = ComputeCommandConfig;
 export type WriteBufferCommandConfig = z.infer<typeof WriteBufferCommandSchema>;
 export type CopyBufferCommandConfig = z.infer<typeof CopyBufferCommandSchema>;
+export type PipelineConfig = RenderPipelineConfig | ComputePipelineConfig;
 
 export type ProgramEntryKind =
     | "renderPipeline"
@@ -297,14 +302,16 @@ export type ProgramCommand =
     | { id: string; label: string; kind: "writeBuffer"; config: WriteBufferCommandConfig }
     | { id: string; label: string; kind: "copyBuffer"; config: CopyBufferCommandConfig };
 
+export interface CommandBufferConfig {
+    /** Scheduling metadata. The current preview only accepts zero. */
+    rate?: number;
+    /** Commands are kept in JSON property order. */
+    commands: ProgramCommand[];
+}
+
 export interface ShaderProgramOptions {
     entries: Record<string, ProgramEntry>;
-    commandBuffer: {
-        /** Scheduling metadata. Zero means the normal preview animation cadence. */
-        rate?: number;
-        /** Commands are kept in JSON property order. */
-        commands: ProgramCommand[];
-    };
+    commandBuffer: CommandBufferConfig;
 }
 
 export interface ShaderPreviewOptions {
@@ -391,7 +398,7 @@ function parseNamedEntry(label: string, value: unknown): ProgramEntry {
 
     if (
         "magFilter" in value || "minFilter" in value || "mipmapFilter" in value ||
-        "addressModeU" in value || "addressModeV" in value || "compare" in value
+        "addressModeU" in value || "addressModeV" in value || "addressModeW" in value || "compare" in value
     ) {
         return namedEntry(label, "sampler", parseWithSchema(SamplerSchema, value, label));
     }
@@ -406,7 +413,7 @@ function parseNamedEntry(label: string, value: unknown): ProgramEntry {
         return namedEntry(label, "buffer", config);
     }
 
-    if ("format" in value || "source" in value || Array.isArray(value.size)) {
+    if ("format" in value || "source" in value || Array.isArray(value.size) || value.size === "output") {
         return namedEntry(label, "texture", parseWithSchema(TextureSchema, value, label));
     }
 
@@ -560,7 +567,8 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
         throw new Error('Shader options must contain a "commands" object.');
     }
 
-    const entries: Record<string, ProgramEntry> = {};
+    // A null-prototype map keeps arbitrary user labels such as "__proto__" safe.
+    const entries = Object.create(null) as Record<string, ProgramEntry>;
     for (const [label, value] of Object.entries(root)) {
         if (label === "commands") continue;
         entries[label] = parseNamedEntry(label, value);
@@ -628,8 +636,14 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         throw new Error('Shader module "' + pipeline.vertex.module + '" must use code: "editor 1" for the current editor preview.');
     }
 
-    if ((config.buffers?.length ?? 0) > 0) {
+    if ((config.buffers?.length ?? 0) > 0 || (pipeline.vertex.buffers?.length ?? 0) > 0) {
         throw new Error("Vertex-buffer execution is not implemented in the current preview runner yet.");
+    }
+    if (pipeline.depthStencil || (pipeline.multisample?.count ?? 1) !== 1) {
+        throw new Error("Depth/stencil and multisample rendering are not implemented in the current preview runner yet.");
+    }
+    if (config.attachments.length !== 1 || (pipeline.fragment.targets?.length ?? 1) !== 1) {
+        throw new Error("The current preview runner supports one color attachment.");
     }
 
     if ((config.bind?.length ?? 0) !== 1) {
@@ -684,8 +698,12 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
     const canvas: CanvasConfig = canvasEntry?.kind === "canvas" ? canvasEntry.config : {};
     const attachment = config.attachments.find(item => item.view === "canvas")!;
     const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "presentation";
+    let canvasFormat = canvas.format ?? "preferred";
     if (targetFormat !== "presentation") {
-        throw new Error('The canvas render target must use format: "presentation".');
+        if (canvasFormat !== "preferred" && canvasFormat !== targetFormat) {
+            throw new Error("The pipeline target format must match the canvas format.");
+        }
+        canvasFormat = targetFormat;
     }
 
     if (typeof config.draw !== "number" && "indexCount" in config.draw) {
@@ -719,7 +737,7 @@ export function getShaderPreviewOptions(program: ShaderProgramOptions): ShaderPr
         drawMode: pipeline.primitive?.topology ?? "triangle-list",
         resolutionScale: canvas.resolution_scale ?? 1,
         canvasSize: canvas.size ?? "100%",
-        canvasFormat: canvas.format ?? "preferred",
+        canvasFormat,
         clearValue: attachment.clearValue ?? [0, 0, 0, 1],
         loadOp: attachment.loadOp ?? "clear",
         storeOp: attachment.storeOp ?? "store",
