@@ -53,7 +53,7 @@ const CommandDescriptorSchema = z.union([
  * ordinary Zod schemas rather than being parsed by property-name heuristics.
  */
 const CommandBufferMemberSchema = z.union([
-    z.number().int().min(0).transform(value => ({
+    z.number().transform(value => ({
         kind: "frameInterval" as const,
         value
     })),
@@ -66,7 +66,7 @@ const CommandBufferSchema = z.record(z.string(), CommandBufferMemberSchema)
 
         for (const [label, member] of Object.entries(members)) {
             if (label === "frame_interval") {
-                if (member.kind !== "frameInterval") {
+                if (member.kind !== "frameInterval" || !Number.isInteger(member.value) || member.value < 0) {
                     ctx.addIssue({
                         code: "custom",
                         path: [label],
