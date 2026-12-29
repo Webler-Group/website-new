@@ -335,6 +335,7 @@ export interface ShaderExecutionPlan {
     vertexEntry: string;
     fragmentEntry: string;
     uniformBufferName: string;
+    uniformBufferSize: number;
     shaderModuleLabel: string;
     pipelineLabel: string;
     uniformBufferLabel: string;
@@ -699,6 +700,10 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
         throw new Error("The current preview runner expects its bind group to contain exactly one uniform buffer.");
     }
 
+    if (bindGroupEntry.config.layout !== config.pipeline) {
+        throw new Error('Bind group "' + config.bind![0] + '" must use the active pipeline "' + config.pipeline + '" as its layout.');
+    }
+
     const uniformBufferName = bindGroupEntry.config.bindings[0];
     const uniformBuffer = program.entries[uniformBufferName];
     if (
@@ -802,6 +807,7 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
         vertexEntry: pipeline.vertex.entry,
         fragmentEntry: pipeline.fragment.entry,
         uniformBufferName,
+        uniformBufferSize: uniformBuffer.config.size,
         shaderModuleLabel: moduleEntry.label,
         pipelineLabel: pipelineEntry.label,
         uniformBufferLabel: uniformBuffer.label,
