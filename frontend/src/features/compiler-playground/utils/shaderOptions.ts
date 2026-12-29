@@ -226,9 +226,17 @@ const DrawSchema = z.union([
     })
 ]);
 
+const IndexBufferSchema = z.strictObject({
+    buffer: z.string().min(1),
+    format: z.enum(["uint16", "uint32"]),
+    offset: NonNegativeIntegerSchema.optional(),
+    size: PositiveIntegerSchema.optional()
+});
+
 const RenderCommandSchema = z.strictObject({
     pipeline: z.string().min(1),
     buffers: z.array(z.string().min(1)).optional(),
+    indexBuffer: IndexBufferSchema.optional(),
     bind: z.array(z.string().min(1)).optional(),
     draw: DrawSchema,
     attachments: z.array(AttachmentSchema).min(1)
@@ -319,29 +327,12 @@ export interface ShaderProgramOptions {
 
 export interface ShaderExecutionPlan {
     frameInterval: number;
-    draw: {
-        vertexCount: number;
-        instanceCount: number;
-        firstVertex: number;
-        firstInstance: number;
-    };
-    topology: (typeof TOPOLOGIES)[number];
     resolutionScale: (typeof RESOLUTION_SCALES)[number];
     canvasSize: string;
     canvasFormat: "$preferred" | (typeof TEXTURE_FORMATS)[number];
-    clearValue: [number, number, number, number];
-    loadOp: "load" | "clear";
-    storeOp: "store" | "discard";
-    vertexEntry: string;
-    fragmentEntry: string;
-    uniformBufferName: string;
-    uniformBufferSize: number;
-    shaderModuleLabel: string;
-    pipelineLabel: string;
-    uniformBufferLabel: string;
-    bindGroupLabel: string;
     canvasLabel: string;
-    renderCommandLabel: string;
+    entries: Record<string, ProgramEntry>;
+    commands: ProgramCommand[];
 }
 
 const rootSchema = z.record(z.string(), z.unknown());
@@ -538,6 +529,9 @@ function validateReferences(
             for (const buffer of command.config.buffers ?? []) {
                 expectEntry(entries, buffer, ["buffer"], location + ".buffers");
             }
+            if (command.config.indexBuffer) {
+                expectEntry(entries, command.config.indexBuffer.buffer, ["buffer"], location + ".indexBuffer");
+            }
             for (const group of command.config.bind ?? []) {
                 expectEntry(entries, group, ["bindGroup"], location + ".bind");
             }
@@ -641,178 +635,268 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
 }
 
 /**
- * The current preview runner is the first execution target for the new schema:
- * one editor-backed render pipeline, one canvas attachment, and the existing
- * built-in uniform block. Other command/resource kinds are parsed and
- * reference-checked here, but their GPU execution is introduced incrementally.
+ * Validates cross-entry relationships and derives display/runtime defaults.
+ * The normalized entries and ordered commands are retained for the browser executor.
  */
 export function createShaderExecutionPlan(program: ShaderProgramOptions): ShaderExecutionPlan {
-    const renderCommands = program.commandBuffer.config.commands.filter(
-        command => command.kind === "renderPass"
+    const { entries, commandBuffer } = program;
+    const commands = commandBuffer.config.commands;
+    const canvasEntries = Object.values(entries).filter(
+        (entry): entry is Extract<ProgramEntry, { kind: "canvas" }> => entry.kind === "canvas"
     );
-    const outputCommands = renderCommands.filter(command =>
-        command.config.attachments.some(attachment => attachment.view === "canvas")
-    );
 
-    if (outputCommands.length !== 1 || renderCommands.length !== 1) {
-        throw new Error(
-            "The current preview runner requires exactly one render pass targeting the canvas. " +
-            "Additional render, compute, copy, and buffer-write commands are schema-supported but not executed yet."
-        );
+    if (canvasEntries.length > 1) {
+        throw new Error("The preview supports exactly one canvas surface.");
     }
 
-    const renderCommand = outputCommands[0];
-    const config = renderCommand.config;
-    const pipelineEntry = program.entries[config.pipeline];
-    if (!pipelineEntry || pipelineEntry.kind !== "renderPipeline") {
-        throw new Error('"' + config.pipeline + '" is not a render pipeline.');
+    const canvasEntry = canvasEntries[0];
+    const canvas: CanvasConfig = canvasEntry?.config ?? {};
+
+    if (canvas.dimension !== undefined && canvas.dimension !== "2d") {
+        throw new Error("The preview canvas must be a 2D surface.");
+    }
+    if ((canvas.mipLevelCount ?? 1) !== 1 || (canvas.sampleCount ?? 1) !== 1) {
+        throw new Error("The presentation canvas must use one mip level and one sample.");
     }
 
-    const pipeline = pipelineEntry.config;
-    if (!pipeline.fragment) {
-        throw new Error('Render pipeline "' + config.pipeline + '" requires a fragment stage for the canvas preview.');
-    }
-    if (pipeline.vertex.module !== pipeline.fragment.module) {
-        throw new Error("The current preview runner expects vertex and fragment stages to use the same editor module.");
-    }
-
-    const moduleEntry = program.entries[pipeline.vertex.module];
-    if (!moduleEntry || moduleEntry.kind !== "shaderModule" || moduleEntry.config.code !== "$editor0") {
-        throw new Error('Shader module "' + pipeline.vertex.module + '" must use code: "editor 1" for the current editor preview.');
-    }
-
-    if ((config.buffers?.length ?? 0) > 0 || (pipeline.vertex.buffers?.length ?? 0) > 0) {
-        throw new Error("Vertex-buffer execution is not implemented in the current preview runner yet.");
-    }
-    if (pipeline.depthStencil || (pipeline.multisample?.count ?? 1) !== 1) {
-        throw new Error("Depth/stencil and multisample rendering are not implemented in the current preview runner yet.");
-    }
-    if (config.attachments.length !== 1 || (pipeline.fragment.targets?.length ?? 1) !== 1) {
-        throw new Error("The current preview runner supports one color attachment.");
-    }
-
-    if ((config.bind?.length ?? 0) !== 1) {
-        throw new Error("The current preview runner expects one bind group containing the built-in uniform buffer.");
-    }
-
-    const bindGroupEntry = program.entries[config.bind![0]];
-    if (!bindGroupEntry || bindGroupEntry.kind !== "bindGroup" || bindGroupEntry.config.bindings.length !== 1) {
-        throw new Error("The current preview runner expects its bind group to contain exactly one uniform buffer.");
-    }
-
-    if (bindGroupEntry.config.layout !== config.pipeline) {
-        throw new Error('Bind group "' + config.bind![0] + '" must use the active pipeline "' + config.pipeline + '" as its layout.');
-    }
-
-    const uniformBufferName = bindGroupEntry.config.bindings[0];
-    const uniformBuffer = program.entries[uniformBufferName];
-    if (
-        !uniformBuffer ||
-        uniformBuffer.kind !== "buffer" ||
-        uniformBuffer.config.size < 64 ||
-        !uniformBuffer.config.usage?.includes("UNIFORM") ||
-        !uniformBuffer.config.usage?.includes("COPY_DST")
-    ) {
-        throw new Error(
-            'Resource "' + uniformBufferName + '" must be a 64-byte uniform buffer with UNIFORM and COPY_DST usage.'
-        );
-    }
-
-    const infoWrites = program.commandBuffer.config.commands.filter(command =>
-        command.kind === "writeBuffer" &&
-        command.config.dst === uniformBufferName &&
-        command.config.data === "$uniforms"
-    );
-    if (infoWrites.length !== 1) {
-        throw new Error(
-            'Add exactly one command with data: "$uniforms" and dst: "' + uniformBufferName +
-            '" to update the built-in uniform buffer each frame.'
-        );
-    }
-
-    const renderCommandIndex = program.commandBuffer.config.commands.findIndex(command => command.id === renderCommand.id);
-    const uniformWriteIndex = program.commandBuffer.config.commands.findIndex(command =>
-        command.kind === "writeBuffer" &&
-        command.config.dst === uniformBufferName &&
-        command.config.data === "$uniforms"
-    );
-    if (uniformWriteIndex < 0 || uniformWriteIndex > renderCommandIndex) {
-        throw new Error('The "$uniforms" write command must appear before the render command in command-buffer order.');
-    }
-
-    const unsupportedCommands = program.commandBuffer.config.commands.filter(command =>
-        command.kind !== "renderPass" &&
-        !(command.kind === "writeBuffer" &&
-            command.config.dst === uniformBufferName &&
-            command.config.data === "$uniforms")
-    );
-    if (unsupportedCommands.length > 0) {
-        throw new Error(
-            "These commands are validated but not executed by the current preview runner yet: " +
-            unsupportedCommands.map(command => command.label).join(", ") + "."
-        );
-    }
-
-    const canvasEntry = program.entries.canvas;
-    const canvas: CanvasConfig = canvasEntry?.kind === "canvas" ? canvasEntry.config : {};
-    const attachment = config.attachments.find(item => item.view === "canvas")!;
-
-    // Derived defaults are applied only to the runtime view. They are not written
-    // into the source JSON, so saving the options preserves only authored values.
-    const targetFormat = pipeline.fragment.targets?.[0]?.format ?? "$presentation";
     let canvasFormat = canvas.format ?? "$preferred";
-    if (targetFormat !== "$presentation") {
-        if (canvasFormat !== "$preferred" && canvasFormat !== targetFormat) {
+    const bindGroupUses = new Map<string, { pipeline: string; index: number }>();
+    const pipelineTargetFormats = new Map<string, string>();
+
+    const getTextureFormat = (name: string): string => {
+        const entry = entries[name];
+        if (!entry) throw new Error('Unknown attachment "' + name + '".');
+        if (entry.kind === "canvas") return canvasFormat;
+        if (entry.kind === "texture") return entry.config.format ?? "rgba8unorm";
+        throw new Error('Attachment "' + name + '" must be a canvas or texture.');
+    };
+
+    for (const command of commands) {
+        if (command.kind === "computePass" || command.kind === "renderPass") {
+            for (const [index, bindGroupName] of (command.config.bind ?? []).entries()) {
+                const bindGroupEntry = entries[bindGroupName];
+                if (!bindGroupEntry || bindGroupEntry.kind !== "bindGroup") {
+                    throw new Error('Command "' + command.label + '" references an invalid bind group "' + bindGroupName + '".');
+                }
+                if (bindGroupEntry.config.layout !== command.config.pipeline) {
+                    throw new Error(
+                        'Bind group "' + bindGroupName + '" uses layout "' + bindGroupEntry.config.layout +
+                        '", but command "' + command.label + '" uses pipeline "' + command.config.pipeline + '".'
+                    );
+                }
+                const previousUse = bindGroupUses.get(bindGroupName);
+                if (previousUse && (previousUse.pipeline !== command.config.pipeline || previousUse.index !== index)) {
+                    throw new Error('Bind group "' + bindGroupName + '" is used at incompatible pipeline/group positions.');
+                }
+                bindGroupUses.set(bindGroupName, { pipeline: command.config.pipeline, index });
+            }
+        }
+
+        if (command.kind === "writeBuffer") {
+            const target = entries[command.config.dst];
+            if (!target || target.kind !== "buffer") {
+                throw new Error('Command "' + command.label + '" must write to a buffer.');
+            }
+            const offset = command.config.offset ?? 0;
+            if (offset % 4 !== 0) {
+                throw new Error('Command "' + command.label + '" has a write offset that is not 4-byte aligned.');
+            }
+            if (command.config.data === "$uniforms") {
+                if (target.config.size < 64 || (target.config.usage && !target.config.usage.includes("COPY_DST"))) {
+                    throw new Error(
+                        'The "$uniforms" destination "' + command.config.dst +
+                        '" must be at least 64 bytes and allow COPY_DST.'
+                    );
+                }
+            } else if (Array.isArray(command.config.data)) {
+                if (offset + command.config.data.length * 4 > target.config.size) {
+                    throw new Error('Command "' + command.label + '" writes beyond buffer "' + command.config.dst + '".');
+                }
+                if (target.config.usage && !target.config.usage.includes("COPY_DST")) {
+                    throw new Error('Buffer "' + command.config.dst + '" needs COPY_DST usage.');
+                }
+            } else {
+                throw new Error(
+                    'Runtime value "' + command.config.data +
+                    '" is not defined. Only "$uniforms" is currently available as a runtime write source.'
+                );
+            }
+        }
+
+        if (command.kind === "copyBuffer") {
+            const source = entries[command.config.src];
+            const destination = entries[command.config.dst];
+            if (!source || source.kind !== "buffer" || !destination || destination.kind !== "buffer") {
+                throw new Error('Command "' + command.label + '" must copy between buffers.');
+            }
+            const sourceOffset = command.config.srcOffset ?? 0;
+            const destinationOffset = command.config.dstOffset ?? 0;
+            const size = command.config.size ??
+                Math.min(source.config.size - sourceOffset, destination.config.size - destinationOffset);
+            if (
+                size <= 0 || sourceOffset % 4 !== 0 || destinationOffset % 4 !== 0 || size % 4 !== 0 ||
+                sourceOffset + size > source.config.size || destinationOffset + size > destination.config.size
+            ) {
+                throw new Error('Command "' + command.label + '" has an invalid or unaligned buffer-copy range.');
+            }
+            if (
+                (source.config.usage && !source.config.usage.includes("COPY_SRC")) ||
+                (destination.config.usage && !destination.config.usage.includes("COPY_DST"))
+            ) {
+                throw new Error('Command "' + command.label + '" requires COPY_SRC on its source and COPY_DST on its destination.');
+            }
+        }
+
+        if (command.kind === "computePass") {
+            for (const dimension of command.config.workgroups) {
+                if (typeof dimension === "string") {
+                    throw new Error(
+                        'Runtime value "' + dimension +
+                        '" is not defined. Numeric input controls have not been added yet.'
+                    );
+                }
+            }
+        }
+
+        if (command.kind === "renderPass") {
+            const pipelineEntry = entries[command.config.pipeline];
+            if (!pipelineEntry || pipelineEntry.kind !== "renderPipeline") {
+                throw new Error('"' + command.config.pipeline + '" is not a render pipeline.');
+            }
+
+            const pipeline = pipelineEntry.config;
+            if (pipeline.depthStencil) {
+                throw new Error("Depth/stencil pipeline state is not supported by the current attachment schema.");
+            }
+            if ((pipeline.multisample?.count ?? 1) !== 1) {
+                throw new Error("Multisampled render pipelines are not supported by the current preview executor.");
+            }
+
+            const vertexLayouts = pipeline.vertex.buffers ?? [];
+            const vertexBuffers = command.config.buffers ?? [];
+            if (vertexLayouts.length !== vertexBuffers.length) {
+                throw new Error(
+                    'Render command "' + command.label + '" supplies ' + vertexBuffers.length +
+                    " vertex buffers, but pipeline '" + command.config.pipeline + "' declares " +
+                    vertexLayouts.length + " vertex-buffer layouts."
+                );
+            }
+
+            const draw = command.config.draw;
+            if (typeof draw !== "number" && "indexCount" in draw) {
+                if (!command.config.indexBuffer) {
+                    throw new Error('Indexed draw "' + command.label + '" requires an indexBuffer descriptor.');
+                }
+                const alignment = command.config.indexBuffer.format === "uint16" ? 2 : 4;
+                if ((command.config.indexBuffer.offset ?? 0) % alignment !== 0) {
+                    throw new Error('Indexed draw "' + command.label + '" has a misaligned index-buffer offset.');
+                }
+                const indexEntry = entries[command.config.indexBuffer.buffer];
+                if (indexEntry?.kind === "buffer" && indexEntry.config.usage &&
+                    !indexEntry.config.usage.includes("INDEX")) {
+                    throw new Error('Index buffer "' + command.config.indexBuffer.buffer + '" needs INDEX usage.');
+                }
+            } else if (command.config.indexBuffer) {
+                throw new Error('Render command "' + command.label + '" declares an index buffer but uses a non-indexed draw.');
+            }
+
+            const colorAttachments = command.config.attachments;
+            if (!pipeline.fragment && colorAttachments.length > 0) {
+                throw new Error('Render pipeline "' + command.config.pipeline + '" needs a fragment stage.');
+            }
+            if (pipeline.fragment?.targets && pipeline.fragment.targets.length !== colorAttachments.length) {
+                throw new Error(
+                    'Render pipeline "' + command.config.pipeline + '" declares ' + pipeline.fragment.targets.length +
+                    " fragment targets, but command '" + command.label + "' has " + colorAttachments.length + " attachments."
+                );
+            }
+
+            const targetFormats = pipeline.fragment?.targets
+                ? pipeline.fragment.targets.map(target => target.format)
+                : colorAttachments.map(attachment =>
+                    entries[attachment.view]?.kind === "canvas" ? "$presentation" : getTextureFormat(attachment.view)
+                );
+            const previousFormats = pipelineTargetFormats.get(command.config.pipeline);
+            if (previousFormats && previousFormats !== JSON.stringify(targetFormats)) {
+                throw new Error('Render commands using pipeline "' + command.config.pipeline + '" must use matching attachment formats.');
+            }
+            pipelineTargetFormats.set(command.config.pipeline, JSON.stringify(targetFormats));
+
+            for (const [index, attachment] of colorAttachments.entries()) {
+                const target = entries[attachment.view];
+                if (!target || (target.kind !== "canvas" && target.kind !== "texture")) {
+                    throw new Error('Attachment "' + attachment.view + '" must reference a canvas or texture.');
+                }
+                if (target.kind === "texture") {
+                    if ((target.config.sampleCount ?? 1) !== 1) {
+                        throw new Error('Texture attachment "' + attachment.view + '" must have sampleCount 1.');
+                    }
+                    if (target.config.usage && !target.config.usage.includes("RENDER_ATTACHMENT")) {
+                        throw new Error('Texture "' + attachment.view + '" needs RENDER_ATTACHMENT usage.');
+                    }
+                }
+
+                const expectedFormat = targetFormats[index] === "$presentation"
+                    ? canvasFormat
+                    : targetFormats[index];
+                const actualFormat = getTextureFormat(attachment.view);
+                if (expectedFormat !== actualFormat) {
+                    throw new Error(
+                        'Attachment "' + attachment.view + '" has format "' + actualFormat +
+                        '", but pipeline "' + command.config.pipeline + '" expects "' + expectedFormat + '".'
+                    );
+                }
+            }
+
+            for (const bufferName of vertexBuffers) {
+                const buffer = entries[bufferName];
+                if (buffer?.kind === "buffer" && buffer.config.usage && !buffer.config.usage.includes("VERTEX")) {
+                    throw new Error('Vertex buffer "' + bufferName + '" needs VERTEX usage.');
+                }
+            }
+        }
+    }
+
+    for (const entry of Object.values(entries)) {
+        if (entry.kind === "shaderModule" && entry.config.code.startsWith("$") && entry.config.code !== "$editor0") {
+            throw new Error(
+                'Shader module "' + entry.label + '" references an unavailable editor source "' +
+                entry.config.code + '". Only "$editor0" is currently available.'
+            );
+        }
+    }
+
+    // If a fragment target explicitly chooses a format for the canvas, use that
+    // format unless the canvas descriptor has already chosen a different one.
+    const explicitCanvasFormats = new Set<string>();
+    for (const command of commands) {
+        if (command.kind !== "renderPass") continue;
+        const pipelineEntry = entries[command.config.pipeline];
+        if (!pipelineEntry || pipelineEntry.kind !== "renderPipeline" || !pipelineEntry.config.fragment?.targets) continue;
+        command.config.attachments.forEach((attachment, index) => {
+            if (entries[attachment.view]?.kind !== "canvas") return;
+            const targetFormat = pipelineEntry.config.fragment!.targets![index]?.format;
+            if (targetFormat && targetFormat !== "$presentation") explicitCanvasFormats.add(targetFormat);
+        });
+    }
+    if (explicitCanvasFormats.size > 1) {
+        throw new Error("The preview canvas cannot be configured to multiple fragment-target formats.");
+    }
+    if (explicitCanvasFormats.size === 1) {
+        const explicitFormat = [...explicitCanvasFormats][0] as (typeof TEXTURE_FORMATS)[number];
+        if (canvas.format && canvas.format !== "$preferred" && canvas.format !== explicitFormat) {
             throw new Error("The pipeline target format must match the canvas format.");
         }
-        canvasFormat = targetFormat;
-    }
-
-    if (typeof config.draw !== "number" && "indexCount" in config.draw) {
-        throw new Error("Indexed drawing is not implemented in the current preview runner yet.");
-    }
-
-    const draw = typeof config.draw === "number"
-        ? {
-            vertexCount: config.draw,
-            instanceCount: 1,
-            firstVertex: 0,
-            firstInstance: 0
-        }
-        : {
-            vertexCount: config.draw.vertexCount,
-            instanceCount: config.draw.instanceCount ?? 1,
-            firstVertex: config.draw.firstVertex ?? 0,
-            firstInstance: config.draw.firstInstance ?? 0
-        };
-
-    if (!Number.isInteger(draw.vertexCount) || draw.vertexCount < 0) {
-        throw new Error("draw must specify a non-negative vertex count.");
-    }
-
-    if (!Number.isInteger(program.commandBuffer.config.frame_interval) || program.commandBuffer.config.frame_interval < 0) {
-        throw new Error('Invalid command buffer frame_interval.');
+        if (!canvas.format || canvas.format === "$preferred") canvasFormat = explicitFormat;
     }
 
     return {
-        frameInterval: program.commandBuffer.config.frame_interval,
-        draw,
-        topology: pipeline.topology ?? "triangle-list",
+        frameInterval: commandBuffer.config.frame_interval,
         resolutionScale: canvas.resolution_scale ?? 1,
         canvasSize: canvas.size ?? "100%",
         canvasFormat,
-        clearValue: attachment.clearValue ?? [0, 0, 0, 1],
-        loadOp: attachment.loadOp ?? "clear",
-        storeOp: attachment.storeOp ?? "store",
-        vertexEntry: pipeline.vertex.entry,
-        fragmentEntry: pipeline.fragment.entry,
-        uniformBufferName,
-        uniformBufferSize: uniformBuffer.config.size,
-        shaderModuleLabel: moduleEntry.label,
-        pipelineLabel: pipelineEntry.label,
-        uniformBufferLabel: uniformBuffer.label,
-        bindGroupLabel: bindGroupEntry.label,
         canvasLabel: canvasEntry?.label ?? "canvas",
-        renderCommandLabel: renderCommand.label
+        entries,
+        commands
     };
 }

@@ -108,9 +108,9 @@ html, body {
     cursor: pointer;
 }`;
 
-    let options;
+    let plan;
     try {
-        options = createShaderExecutionPlan(parseShaderOptions(optionsSource));
+        plan = createShaderExecutionPlan(parseShaderOptions(optionsSource));
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const script = `
@@ -127,23 +127,21 @@ html, body {
 
     const script = `
 (async () => {
-    const shaderSource = ${escapeScriptValue(source)};
-    const options = ${JSON.stringify(options)};
+    const editorSource = ${escapeScriptValue(source)};
+    const plan = ${JSON.stringify(plan)};
     const canvas = document.getElementById("shader-canvas");
-    canvas.style.width = options.canvasSize;
-    canvas.style.height = options.canvasSize;
+    canvas.style.width = plan.canvasSize;
+    canvas.style.height = plan.canvasSize;
     const resolutionScaleSelect = document.getElementById("shader-resolution-scale");
-    let resolutionScale = options.resolutionScale;
+    let resolutionScale = plan.resolutionScale;
     resolutionScaleSelect.value = String(resolutionScale);
     resolutionScaleSelect.addEventListener("change", () => {
         const selectedScale = Number(resolutionScaleSelect.value);
-        if ([2, 1, 0.5, 0.25, 0.125].includes(selectedScale)) {
-            resolutionScale = selectedScale;
-        }
+        if ([2, 1, 0.5, 0.25, 0.125].includes(selectedScale)) resolutionScale = selectedScale;
     });
+
     const status = document.getElementById("shader-status");
     const errorElement = document.getElementById("shader-error");
-    // requestAnimationFrame timestamps and performance.now() share the same time origin.
     const shaderStartTime = performance.now();
 
     function showError(message) {
@@ -158,19 +156,22 @@ html, body {
     function showCompilationErrors(messages) {
         const errors = messages.filter(message => message.type === "error");
         if (errors.length === 0) return false;
-
         status.textContent = "WGSL compilation failed.";
         errorElement.replaceChildren();
 
         for (const diagnostic of errors) {
             const row = document.createElement("div");
-            if (Number.isInteger(diagnostic.lineNum) && diagnostic.lineNum > 0) {
+            if (diagnostic.moduleLabel) {
+                const moduleName = document.createElement("strong");
+                moduleName.textContent = diagnostic.moduleLabel + ": ";
+                row.appendChild(moduleName);
+            }
+            if (diagnostic.editable && Number.isInteger(diagnostic.lineNum) && diagnostic.lineNum > 0) {
                 const link = document.createElement("button");
                 link.type = "button";
                 link.className = "shader-error-location";
                 link.textContent = "WGSL:" + diagnostic.lineNum +
                     (diagnostic.linePos ? ":" + diagnostic.linePos : "");
-                link.title = "Go to line " + diagnostic.lineNum + " in the WGSL editor";
                 link.addEventListener("click", () => {
                     window.parent.postMessage({ wgslLocation: diagnostic.lineNum }, "*");
                 });
@@ -179,14 +180,8 @@ html, body {
             row.appendChild(document.createTextNode(diagnostic.message));
             errorElement.appendChild(row);
         }
-
         errorElement.hidden = false;
         return true;
-    }
-
-    if (!shaderSource.trim()) {
-        showError("The WGSL shader module is empty.");
-        return;
     }
 
     if (!navigator.gpu) {
@@ -206,10 +201,12 @@ html, body {
             label: "WGSL Preview Device",
             defaultQueue: { label: "WGSL Preview Queue" }
         });
+
         let frame = 0;
         let playbackFrame = 0;
         let schedulerFrame = 0;
         let disposed = false;
+
         device.lost.then(info => {
             if (info.reason !== "destroyed") {
                 disposed = true;
@@ -225,59 +222,325 @@ html, body {
             return;
         }
 
-        const format = options.canvasFormat === "$preferred"
-            ? navigator.gpu.getPreferredCanvasFormat()
-            : options.canvasFormat;
-        context.configure({ device, format, alphaMode: "opaque" });
+        const preferredFormat = navigator.gpu.getPreferredCanvasFormat();
+        const presentationFormat = plan.canvasFormat === "$preferred"
+            ? preferredFormat
+            : plan.canvasFormat;
 
-        status.textContent = "Compiling WGSL…";
-        const shaderModule = device.createShaderModule({
-            label: options.shaderModuleLabel,
-            code: shaderSource
-        });
-        const info = await shaderModule.getCompilationInfo();
-        if (showCompilationErrors(info.messages || [])) {
-            device.destroy();
-            return;
+        function flagsForUsage(names, constants, defaults) {
+            return (names === undefined ? defaults : names).reduce((flags, name) => {
+                const flag = constants[name];
+                if (typeof flag !== "number") throw new Error("Unsupported GPU usage flag: " + name);
+                return flags | flag;
+            }, 0);
         }
 
-        // All shader stages can read this single uniform block at group 0, binding 0.
-        device.pushErrorScope("validation");
-        let pipeline;
-        try {
-            pipeline = await device.createRenderPipelineAsync({
-                label: options.pipelineLabel,
-                layout: "auto",
-                vertex: { module: shaderModule, entryPoint: options.vertexEntry },
-                fragment: {
-                    module: shaderModule,
-                    entryPoint: options.fragmentEntry,
-                    targets: [{ format }]
-                },
-                primitive: { topology: options.topology }
+        const canvasEntry = plan.entries[plan.canvasLabel];
+        context.configure({
+            device,
+            format: presentationFormat,
+            alphaMode: "opaque",
+            usage: flagsForUsage(
+                canvasEntry && canvasEntry.kind === "canvas" ? canvasEntry.config.usage : undefined,
+                GPUTextureUsage,
+                ["RENDER_ATTACHMENT"]
+            )
+        });
+
+        function resizeCanvas() {
+            const rect = canvas.getBoundingClientRect();
+            const requestedRatio = (window.devicePixelRatio || 1) * resolutionScale;
+            const maxRatio = device.limits.maxTextureDimension2D / Math.max(rect.width, rect.height, 1);
+            const pixelRatio = Math.min(requestedRatio, maxRatio);
+            const width = Math.max(1, Math.round(rect.width * pixelRatio));
+            const height = Math.max(1, Math.round(rect.height * pixelRatio));
+            const changed = canvas.width !== width || canvas.height !== height;
+            if (changed) {
+                canvas.width = width;
+                canvas.height = height;
+            }
+            return { changed, capped: pixelRatio < requestedRatio };
+        }
+
+        resizeCanvas();
+
+        const entries = plan.entries;
+        const buffers = new Map();
+        const textures = new Map();
+        const textureBitmaps = new Map();
+        const samplers = new Map();
+        const shaderModules = new Map();
+        const pipelines = new Map();
+        const bindGroups = new Map();
+        const outputTextureNames = [];
+
+        function getEntry(name, kind) {
+            const entry = entries[name];
+            if (!entry || (kind && entry.kind !== kind)) {
+                throw new Error('Entry "' + name + '" is missing or is not a ' + (kind || "resource") + ".");
+            }
+            return entry;
+        }
+
+        function bufferUsage(config) {
+            return flagsForUsage(config.usage, GPUBufferUsage, [
+                "COPY_SRC", "COPY_DST", "INDEX", "VERTEX",
+                "UNIFORM", "STORAGE", "INDIRECT"
+            ]);
+        }
+
+        function textureUsage(config) {
+            return flagsForUsage(config.usage, GPUTextureUsage, [
+                "COPY_DST", "TEXTURE_BINDING", "RENDER_ATTACHMENT"
+            ]);
+        }
+
+        async function createBuffer(name, config) {
+            let initialData = null;
+            if (config.source && config.source.type === "data") {
+                initialData = new Float32Array(config.source.data);
+            } else if (config.source && config.source.type === "url") {
+                const response = await fetch(config.source.url);
+                if (!response.ok) throw new Error('Fetching buffer "' + name + '" failed with HTTP ' + response.status + ".");
+                initialData = await response.arrayBuffer();
+            }
+
+            if (initialData && initialData.byteLength > config.size) {
+                throw new Error('Initial data for buffer "' + name + '" exceeds its declared size.');
+            }
+
+            const mappedAtCreation = Boolean(config.mappedAtCreation || initialData);
+            const buffer = device.createBuffer({
+                label: name,
+                size: config.size,
+                usage: bufferUsage(config),
+                mappedAtCreation
             });
-        } finally {
-            const validationError = await device.popErrorScope();
-            if (validationError) throw new Error(validationError.message);
+
+            if (mappedAtCreation) {
+                if (initialData) {
+                    const bytes = initialData instanceof ArrayBuffer
+                        ? new Uint8Array(initialData)
+                        : new Uint8Array(initialData.buffer, initialData.byteOffset, initialData.byteLength);
+                    new Uint8Array(buffer.getMappedRange()).set(bytes);
+                }
+                buffer.unmap();
+            }
+            buffers.set(name, buffer);
         }
 
-        // WGSL layout: time at byte 0, resolution at 16, mouse at 32, and frame at 48.
-        // The struct is rounded up to 64 bytes to satisfy uniform-buffer alignment.
-        const uniformBuffer = device.createBuffer({
-            label: options.uniformBufferLabel,
-            size: options.uniformBufferSize,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-        });
-        // WebGPU derives the bind-group layout from the pipeline's shader interface.
-        // The JSON binding array supplies resources in binding-index order.
-        const uniformBindGroup = device.createBindGroup({
-            label: options.bindGroupLabel,
-            layout: pipeline.getBindGroupLayout(0),
-            entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
-        });
-        const uniformData = new ArrayBuffer(64);
-        const uniformFloats = new Float32Array(uniformData);
-        const uniformUint32 = new Uint32Array(uniformData);
+        function textureSize(config, bitmap) {
+            if (config.size === "output" || (config.size === undefined && !bitmap)) {
+                return [canvas.width, canvas.height, 1];
+            }
+            if (config.size === undefined && bitmap) return [bitmap.width, bitmap.height, 1];
+            if (Array.isArray(config.size)) return [config.size[0], config.size[1], 1];
+            return [
+                config.size.width,
+                config.size.height,
+                config.size.depthOrArrayLayers === undefined ? 1 : config.size.depthOrArrayLayers
+            ];
+        }
+
+        function createTexture(name, config) {
+            const bitmap = textureBitmaps.get(name) || null;
+            const size = textureSize(config, bitmap);
+            const texture = device.createTexture({
+                label: name,
+                size,
+                format: config.format || "rgba8unorm",
+                usage: textureUsage(config),
+                dimension: config.dimension || "2d",
+                mipLevelCount: config.mipLevelCount || 1,
+                sampleCount: config.sampleCount || 1
+            });
+
+            if (bitmap) {
+                if ((config.sampleCount || 1) !== 1) {
+                    texture.destroy();
+                    throw new Error('Image-backed texture "' + name + '" must have sampleCount 1.');
+                }
+                device.queue.copyExternalImageToTexture(
+                    { source: bitmap },
+                    { texture },
+                    [Math.min(bitmap.width, size[0]), Math.min(bitmap.height, size[1]), 1]
+                );
+            }
+            textures.set(name, texture);
+            return texture;
+        }
+
+        async function createTextures() {
+            for (const [name, entry] of Object.entries(entries)) {
+                if (entry.kind !== "texture") continue;
+                if (entry.config.source && entry.config.source.type === "url") {
+                    const response = await fetch(entry.config.source.url);
+                    if (!response.ok) throw new Error('Fetching texture "' + name + '" failed with HTTP ' + response.status + ".");
+                    textureBitmaps.set(name, await createImageBitmap(await response.blob()));
+                }
+                if (entry.config.size === "output" || (entry.config.size === undefined && !textureBitmaps.has(name))) {
+                    outputTextureNames.push(name);
+                }
+                createTexture(name, entry.config);
+            }
+        }
+
+        function createSamplers() {
+            for (const [name, entry] of Object.entries(entries)) {
+                if (entry.kind === "sampler") {
+                    samplers.set(name, device.createSampler({ label: name, ...entry.config }));
+                }
+            }
+        }
+
+        async function createShaderModules() {
+            const diagnostics = [];
+            for (const [name, entry] of Object.entries(entries)) {
+                if (entry.kind !== "shaderModule") continue;
+                const editable = entry.config.code === "$editor0";
+                const code = editable ? editorSource : entry.config.code;
+                const module = device.createShaderModule({ label: name, code });
+                shaderModules.set(name, module);
+                const info = await module.getCompilationInfo();
+                for (const message of info.messages) {
+                    if (message.type === "error") diagnostics.push({ ...message, moduleLabel: name, editable });
+                }
+            }
+            return !showCompilationErrors(diagnostics);
+        }
+
+        function formatForTarget(format) {
+            return format === "$presentation" ? presentationFormat : format;
+        }
+
+        function inferTargets(pipelineName) {
+            const command = plan.commands.find(item =>
+                item.kind === "renderPass" && item.config.pipeline === pipelineName
+            );
+            if (!command) return [];
+            return command.config.attachments.map(attachment => {
+                const target = getEntry(attachment.view);
+                return { format: target.kind === "canvas" ? presentationFormat : target.config.format || "rgba8unorm" };
+            });
+        }
+
+        async function createPipelines() {
+            for (const [name, entry] of Object.entries(entries)) {
+                if (entry.kind === "computePipeline") {
+                    const stage = entry.config.compute;
+                    pipelines.set(name, await device.createComputePipelineAsync({
+                        label: name,
+                        layout: "auto",
+                        compute: {
+                            module: shaderModules.get(stage.module),
+                            entryPoint: stage.entry,
+                            ...(stage.constants ? { constants: stage.constants } : {})
+                        }
+                    }));
+                    continue;
+                }
+
+                if (entry.kind !== "renderPipeline") continue;
+                const config = entry.config;
+                const vertex = config.vertex;
+                const fragment = config.fragment ? {
+                    module: shaderModules.get(config.fragment.module),
+                    entryPoint: config.fragment.entry,
+                    ...(config.fragment.constants ? { constants: config.fragment.constants } : {}),
+                    targets: config.fragment.targets
+                        ? config.fragment.targets.map(target => ({ format: formatForTarget(target.format) }))
+                        : inferTargets(name)
+                } : undefined;
+
+                pipelines.set(name, await device.createRenderPipelineAsync({
+                    label: name,
+                    layout: "auto",
+                    vertex: {
+                        module: shaderModules.get(vertex.module),
+                        entryPoint: vertex.entry,
+                        ...(vertex.constants ? { constants: vertex.constants } : {}),
+                        ...(vertex.buffers ? { buffers: vertex.buffers } : {})
+                    },
+                    ...(fragment ? { fragment } : {}),
+                    primitive: {
+                        topology: config.topology || "triangle-list",
+                        ...(config.primitive || {})
+                    }
+                }));
+            }
+        }
+
+        function bindGroupUse(name) {
+            for (const command of plan.commands) {
+                if (command.kind !== "computePass" && command.kind !== "renderPass") continue;
+                const index = (command.config.bind || []).indexOf(name);
+                if (index >= 0) return { pipeline: command.config.pipeline, index };
+            }
+            return null;
+        }
+
+        function bindingResource(name) {
+            const entry = getEntry(name);
+            if (entry.kind === "buffer") return { buffer: buffers.get(name) };
+            if (entry.kind === "texture") return textures.get(name).createView();
+            if (entry.kind === "sampler") return samplers.get(name);
+            throw new Error('Entry "' + name + '" cannot be bound to a shader.');
+        }
+
+        function rebuildBindGroups() {
+            bindGroups.clear();
+            for (const [name, entry] of Object.entries(entries)) {
+                if (entry.kind !== "bindGroup") continue;
+                const use = bindGroupUse(name);
+                if (!use) continue;
+                const pipeline = pipelines.get(use.pipeline);
+                const groupLayout = pipeline.getBindGroupLayout(use.index);
+                const groupEntries = entry.config.bindings.map((resource, binding) => ({
+                    binding,
+                    resource: bindingResource(resource)
+                }));
+                bindGroups.set(name, device.createBindGroup({
+                    label: name,
+                    layout: groupLayout,
+                    entries: groupEntries
+                }));
+            }
+        }
+
+        async function prepareProgram() {
+            for (const [name, entry] of Object.entries(entries)) {
+                if (entry.kind === "buffer") await createBuffer(name, entry.config);
+            }
+            await createTextures();
+            createSamplers();
+            if (!(await createShaderModules())) return false;
+            await createPipelines();
+            rebuildBindGroups();
+            return true;
+        }
+
+        function textureObject(name) {
+            const entry = getEntry(name);
+            if (entry.kind === "canvas") return context.getCurrentTexture();
+            if (entry.kind === "texture") return textures.get(name);
+            throw new Error('Attachment "' + name + '" is not a texture.');
+        }
+
+        function recreateOutputTextures() {
+            const previous = [];
+            for (const name of outputTextureNames) {
+                const oldTexture = textures.get(name);
+                createTexture(name, getEntry(name, "texture").config);
+                if (oldTexture) previous.push(oldTexture);
+            }
+            if (outputTextureNames.length) {
+                rebuildBindGroups();
+                device.queue.onSubmittedWorkDone().then(
+                    () => previous.forEach(texture => texture.destroy()),
+                    () => previous.forEach(texture => texture.destroy())
+                );
+            }
+        }
 
         const mouse = {
             isDown: false,
@@ -288,7 +551,6 @@ html, body {
             clickY: -1
         };
 
-        // Mouse coordinates use canvas drawing-buffer pixels, matching resolution and @builtin(position).
         function updateMousePosition(event) {
             const rect = canvas.getBoundingClientRect();
             const scaleX = canvas.width / Math.max(rect.width, 1);
@@ -304,25 +566,17 @@ html, body {
             updateMousePosition(event);
             mouse.clickX = mouse.x;
             mouse.clickY = mouse.y;
-            try {
-                canvas.setPointerCapture(event.pointerId);
-            } catch {
-                // Pointer capture may be unavailable if the pointer has already left the canvas.
-            }
+            try { canvas.setPointerCapture(event.pointerId); } catch { /* Pointer capture is best-effort. */ }
         }
-
         function handlePointerMove(event) {
-            if (!mouse.isDown || event.pointerId !== mouse.pointerId) return;
-            updateMousePosition(event);
+            if (mouse.isDown && event.pointerId === mouse.pointerId) updateMousePosition(event);
         }
-
         function handlePointerUp(event) {
             if (event.pointerId !== mouse.pointerId) return;
             updateMousePosition(event);
             mouse.isDown = false;
             mouse.pointerId = null;
         }
-
         function handleLostPointerCapture(event) {
             if (event.pointerId !== mouse.pointerId) return;
             mouse.isDown = false;
@@ -335,107 +589,183 @@ html, body {
         canvas.addEventListener("pointercancel", handlePointerUp);
         canvas.addEventListener("lostpointercapture", handleLostPointerCapture);
 
+        const uniformData = new ArrayBuffer(64);
+        const uniformFloats = new Float32Array(uniformData);
+        const uniformUint32 = new Uint32Array(uniformData);
+
+        function updateUniforms(timestamp) {
+            uniformFloats[0] = (timestamp - shaderStartTime) / 1000;
+            uniformFloats[4] = canvas.width;
+            uniformFloats[5] = canvas.height;
+            uniformFloats[6] = canvas.width / canvas.height;
+            uniformFloats[8] = mouse.isDown ? mouse.x : -1;
+            uniformFloats[9] = mouse.isDown ? mouse.y : -1;
+            uniformFloats[10] = mouse.clickX;
+            uniformFloats[11] = mouse.clickY;
+            uniformUint32[12] = playbackFrame;
+        }
+
+        function setPassBindGroups(pass, command) {
+            (command.bind || []).forEach((name, index) => {
+                const bindGroup = bindGroups.get(name);
+                if (!bindGroup) throw new Error('Bind group "' + name + '" was not created.');
+                pass.setBindGroup(index, bindGroup);
+            });
+        }
+
+        function executeCommandBuffer() {
+            let encoder = null;
+            const flush = () => {
+                if (!encoder) return;
+                device.queue.submit([encoder.finish({ label: "WGSL Preview Command Segment" })]);
+                encoder = null;
+            };
+            const getEncoder = () => {
+                if (!encoder) encoder = device.createCommandEncoder({ label: "WGSL Preview Command Encoder" });
+                return encoder;
+            };
+
+            for (const command of plan.commands) {
+                const config = command.config;
+                switch (command.kind) {
+                    case "writeBuffer": {
+                        // Queue writes are not encoder commands: submit preceding work first.
+                        flush();
+                        const destination = buffers.get(config.dst);
+                        const data = config.data === "$uniforms" ? uniformData : new Float32Array(config.data);
+                        device.queue.writeBuffer(destination, config.offset || 0, data);
+                        break;
+                    }
+                    case "copyBuffer": {
+                        const source = buffers.get(config.src);
+                        const destination = buffers.get(config.dst);
+                        const sourceSize = getEntry(config.src, "buffer").config.size;
+                        const destinationSize = getEntry(config.dst, "buffer").config.size;
+                        const sourceOffset = config.srcOffset || 0;
+                        const destinationOffset = config.dstOffset || 0;
+                        const size = config.size === undefined
+                            ? Math.min(sourceSize - sourceOffset, destinationSize - destinationOffset)
+                            : config.size;
+                        getEncoder().copyBufferToBuffer(source, sourceOffset, destination, destinationOffset, size);
+                        break;
+                    }
+                    case "computePass": {
+                        const pipeline = pipelines.get(config.pipeline);
+                        const pass = getEncoder().beginComputePass({ label: command.label });
+                        pass.setPipeline(pipeline);
+                        setPassBindGroups(pass, config);
+                        pass.dispatchWorkgroups(config.workgroups[0], config.workgroups[1], config.workgroups[2]);
+                        pass.end();
+                        break;
+                    }
+                    case "renderPass": {
+                        const colorAttachments = config.attachments.map(attachment => {
+                            const clear = attachment.clearValue || [0, 0, 0, 1];
+                            return {
+                                view: textureObject(attachment.view).createView(),
+                                clearValue: { r: clear[0], g: clear[1], b: clear[2], a: clear[3] },
+                                loadOp: attachment.loadOp || "clear",
+                                storeOp: attachment.storeOp || "store"
+                            };
+                        });
+                        const pass = getEncoder().beginRenderPass({
+                            label: command.label,
+                            colorAttachments
+                        });
+                        pass.setPipeline(pipelines.get(config.pipeline));
+                        setPassBindGroups(pass, config);
+
+                        (config.buffers || []).forEach((name, index) => {
+                            pass.setVertexBuffer(index, buffers.get(name));
+                        });
+
+                        const draw = config.draw;
+                        if (typeof draw !== "number" && "indexCount" in draw) {
+                            const index = config.indexBuffer;
+                            pass.setIndexBuffer(
+                                buffers.get(index.buffer),
+                                index.format,
+                                index.offset || 0,
+                                index.size
+                            );
+                            pass.drawIndexed(
+                                draw.indexCount,
+                                draw.instanceCount === undefined ? 1 : draw.instanceCount,
+                                draw.firstIndex || 0,
+                                draw.baseVertex || 0,
+                                draw.firstInstance || 0
+                            );
+                        } else {
+                            pass.draw(
+                                typeof draw === "number" ? draw : draw.vertexCount,
+                                typeof draw === "number" || draw.instanceCount === undefined ? 1 : draw.instanceCount,
+                                typeof draw === "number" ? 0 : draw.firstVertex || 0,
+                                typeof draw === "number" ? 0 : draw.firstInstance || 0
+                            );
+                        }
+
+                        pass.end();
+                        break;
+                    }
+                }
+            }
+
+            flush();
+        }
+
         let fpsWindowStart = 0;
         let fpsWindowFrames = 0;
         let measuredFps = 0;
 
-        const draw = (timestamp) => {
+        const drawFrame = timestamp => {
             if (disposed) return;
-
             try {
-                const rect = canvas.getBoundingClientRect();
-                if (options.frameInterval === 0 && playbackFrame > 0) {
+                const size = resizeCanvas();
+                if (size.changed && outputTextureNames.length) recreateOutputTextures();
+
+                const shouldExecute = plan.frameInterval === 0
+                    ? playbackFrame === 0
+                    : schedulerFrame % plan.frameInterval === 0;
+                schedulerFrame++;
+
+                if (shouldExecute) {
+                    updateUniforms(timestamp);
+                    executeCommandBuffer();
+                    playbackFrame = (playbackFrame + 1) >>> 0;
+
+                    fpsWindowFrames++;
+                    if (fpsWindowStart === 0) fpsWindowStart = timestamp;
+                    const elapsed = timestamp - fpsWindowStart;
+                    if (elapsed >= 500) {
+                        measuredFps = Math.round(fpsWindowFrames * 1000 / elapsed);
+                        fpsWindowFrames = 0;
+                        fpsWindowStart = timestamp;
+                    }
+                }
+
+                status.textContent = measuredFps + " FPS · " +
+                    playbackFrame.toLocaleString() + " frames · " +
+                    ((timestamp - shaderStartTime) / 1000).toFixed(1) + " s" +
+                    (size.capped ? " · GPU resolution limit" : "");
+
+                if (plan.frameInterval === 0 && playbackFrame > 0) {
                     status.textContent = "Command buffer completed once.";
                     return;
                 }
-                if (options.frameInterval > 1 && schedulerFrame++ % options.frameInterval !== 0) {
-                    frame = requestAnimationFrame(draw);
-                    return;
-                }
-                // Apply the selected scale on top of the display's native device-pixel ratio.
-                const devicePixelRatio = window.devicePixelRatio || 1;
-                const requestedPixelRatio = devicePixelRatio * resolutionScale;
-
-                // Keep the drawing buffer within the GPU's maximum 2D texture dimension.
-                const maxTextureDimension = device.limits.maxTextureDimension2D;
-                const maxPixelRatio = maxTextureDimension / Math.max(rect.width, rect.height, 1);
-                const pixelRatio = Math.min(requestedPixelRatio, maxPixelRatio);
-                const resolutionCapped = pixelRatio < requestedPixelRatio;
-                const width = Math.max(1, Math.round(rect.width * pixelRatio));
-                const height = Math.max(1, Math.round(rect.height * pixelRatio));
-                if (canvas.width !== width || canvas.height !== height) {
-                    canvas.width = width;
-                    canvas.height = height;
-                }
-
-                // Populate the shared WGSL uniform struct in its explicitly aligned byte layout.
-                uniformFloats[0] = (timestamp - shaderStartTime) / 1000;
-                uniformFloats[4] = canvas.width;
-                uniformFloats[5] = canvas.height;
-                uniformFloats[6] = canvas.width / canvas.height;
-                uniformFloats[8] = mouse.isDown ? mouse.x : -1;
-                uniformFloats[9] = mouse.isDown ? mouse.y : -1;
-                uniformFloats[10] = mouse.clickX;
-                uniformFloats[11] = mouse.clickY;
-                uniformUint32[12] = playbackFrame;
-                device.queue.writeBuffer(uniformBuffer, 0, uniformData);
-
-                const encoder = device.createCommandEncoder({
-                    label: "WGSL Preview Command Encoder"
-                });
-                const pass = encoder.beginRenderPass({
-                    label: options.renderCommandLabel,
-                    colorAttachments: [{
-                        view: context.getCurrentTexture().createView({
-                            label: options.canvasLabel + " Texture View"
-                        }),
-                        clearValue: {
-                            r: options.clearValue[0],
-                            g: options.clearValue[1],
-                            b: options.clearValue[2],
-                            a: options.clearValue[3]
-                        },
-                        loadOp: options.loadOp,
-                        storeOp: options.storeOp
-                    }]
-                });
-                pass.setPipeline(pipeline);
-                pass.setBindGroup(0, uniformBindGroup);
-                pass.draw(
-                    options.draw.vertexCount,
-                    options.draw.instanceCount,
-                    options.draw.firstVertex,
-                    options.draw.firstInstance
-                );
-                pass.end();
-                device.queue.submit([encoder.finish({
-                    label: "WGSL Preview Command Buffer"
-                })]);
-                playbackFrame = (playbackFrame + 1) >>> 0;
-
-                fpsWindowFrames++;
-                if (fpsWindowStart === 0) fpsWindowStart = timestamp;
-                const fpsWindowElapsed = timestamp - fpsWindowStart;
-                if (fpsWindowElapsed >= 500) {
-                    measuredFps = Math.round(fpsWindowFrames * 1000 / fpsWindowElapsed);
-                    fpsWindowFrames = 0;
-                    fpsWindowStart = timestamp;
-                }
-                const elapsedSeconds = (timestamp - shaderStartTime) / 1000;
-                status.textContent = measuredFps + " FPS · " +
-                    playbackFrame.toLocaleString() + " frames · " +
-                    elapsedSeconds.toFixed(1) + " s" +
-                    (resolutionCapped ? " · GPU resolution limit" : "");
             } catch (error) {
                 disposed = true;
                 showError(error instanceof Error ? error.message : String(error));
                 return;
             }
-
-            if (options.frameInterval !== 0 || playbackFrame === 0) frame = requestAnimationFrame(draw);
+            frame = requestAnimationFrame(drawFrame);
         };
 
-        status.textContent = "0 FPS · 0 frames · 0.0 s";
+        device.addEventListener("uncapturederror", event => {
+            showError(event.error && event.error.message
+                ? event.error.message
+                : "An uncaptured WebGPU error occurred.");
+        });
+
         window.addEventListener("beforeunload", () => {
             disposed = true;
             cancelAnimationFrame(frame);
@@ -444,17 +774,23 @@ html, body {
             canvas.removeEventListener("pointerup", handlePointerUp);
             canvas.removeEventListener("pointercancel", handlePointerUp);
             canvas.removeEventListener("lostpointercapture", handleLostPointerCapture);
-            uniformBuffer.destroy();
+            for (const buffer of buffers.values()) buffer.destroy();
+            for (const texture of textures.values()) texture.destroy();
+            for (const bitmap of textureBitmaps.values()) bitmap.close();
             device.destroy();
         }, { once: true });
-        device.addEventListener("uncapturederror", event => {
-            showError(event.error && event.error.message ? event.error.message : "An uncaptured WebGPU error occurred.");
-        });
 
-        frame = requestAnimationFrame(draw);
+        status.textContent = "Preparing WebGPU program…";
+        const prepared = await prepareProgram();
+        if (!prepared) {
+            device.destroy();
+            return;
+        }
+        status.textContent = "0 FPS · 0 frames · 0.0 s";
+        frame = requestAnimationFrame(drawFrame);
     } catch (error) {
         if (device) device.destroy();
-        showError(error instanceof Error ? error.message : String(error));
+        if (!errorElement.textContent) showError(error instanceof Error ? error.message : String(error));
     }
 })();
 `;
@@ -468,8 +804,6 @@ const ShaderOutput = ({ source, optionsSource, tabOpen, onLocationClick }: Shade
         [source, optionsSource]
     );
 
-    // WebOutput owns the sandboxed iframe, console instrumentation and tab lifecycle.
-    // The shader script therefore runs in the same isolated preview environment as web code.
     return (
         <WebOutput
             source={document.html}

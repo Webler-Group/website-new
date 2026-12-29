@@ -48,9 +48,33 @@ Other not-yet-reserved runtime names are intended to become user input controls 
 
 The parser/runtime derives IDs, labels, and entry kinds from keys and descriptor shapes. The canvas defaults to CSS size `100%`, resolution scale `1`, and format `$preferred`. A render pipeline defaults to `triangle-list`; render attachments default to `loadOp: "clear"`, `storeOp: "store"`, and opaque-black clear color. Derived values are runtime-only and should not be serialized into the user's options.
 
-## Current execution status
+## Execution model
 
-The schema now models named command buffers and recognizes compute passes, render passes, queue writes, and copies. The current preview executor still has a restricted single-canvas render path; it does not yet execute arbitrary compute passes, multiple render passes, arbitrary resource graphs, or all queue commands. Schema recognition must not be mistaken for full runtime support.
+The browser prepares the normalized program once, then executes the selected command buffer in its declared JSON order on each scheduled frame.
+
+Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. Bind groups use the pipeline named by their `layout`; their group index is inferred from their position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes.
+
+The executor currently implements:
+
+- Queue buffer writes from numeric arrays (interpreted as `f32` values) or `$uniforms`.
+- Buffer-to-buffer copies.
+- Compute passes, including pipeline selection, bind groups, and workgroup dispatch.
+- Render passes with multiple color attachments, vertex buffers, optional index buffers, and indexed or non-indexed draws.
+- Buffer initialization from numeric data or a URL, and texture initialization from an image URL.
+- Offscreen textures sized explicitly or to `"output"`. Output-sized textures are recreated when the preview drawing buffer changes size.
+
+Queue writes are queue operations rather than command-encoder operations. The executor therefore submits any pending encoder segment before issuing a queue write, then continues with a fresh encoder. This preserves the order authored in the command buffer without a separate encoder-manager class.
+
+The following schema features are recognized but not currently executed: depth/stencil render pipeline state, multisampled render pipelines, and numeric runtime references in workgroup dimensions. The presentation canvas is single-sampled. Numeric arrays in `writeBuffer` are written as `f32`; buffer URLs are treated as raw bytes. Image URLs require browser CORS permission.
+
+## Runtime references
+
+- `$editor0`: source in the WGSL editor.
+- `$uniforms`: a 64-byte host buffer containing elapsed time, canvas resolution/aspect ratio, mouse state, and frame number.
+- `$preferred`: the browser's preferred canvas format.
+- `$presentation`: the resolved canvas presentation format.
+
+Other runtime variables are not assigned values yet. Numeric input controls are a later feature; an unresolved runtime reference is reported instead of being silently treated as a value.
 
 ## Example
 
