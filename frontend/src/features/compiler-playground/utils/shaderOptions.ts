@@ -191,7 +191,7 @@ const AttachmentSchema = z.strictObject({
 });
 
 const WorkgroupDimensionSchema = z.union([
-    PositiveIntegerSchema,
+    NonNegativeIntegerSchema,
     RuntimeReferenceSchema
 ]);
 
@@ -206,16 +206,16 @@ const ComputeCommandSchema = z.strictObject({
 });
 
 const DrawSchema = z.union([
-    PositiveIntegerSchema,
+    NonNegativeIntegerSchema,
     z.strictObject({
-        vertexCount: PositiveIntegerSchema,
-        instanceCount: PositiveIntegerSchema.optional(),
+        vertexCount: NonNegativeIntegerSchema,
+        instanceCount: NonNegativeIntegerSchema.optional(),
         firstVertex: NonNegativeIntegerSchema.optional(),
         firstInstance: NonNegativeIntegerSchema.optional()
     }),
     z.strictObject({
-        indexCount: PositiveIntegerSchema,
-        instanceCount: PositiveIntegerSchema.optional(),
+        indexCount: NonNegativeIntegerSchema,
+        instanceCount: NonNegativeIntegerSchema.optional(),
         firstIndex: NonNegativeIntegerSchema.optional(),
         baseVertex: z.number().int().optional(),
         firstInstance: NonNegativeIntegerSchema.optional()
@@ -413,7 +413,10 @@ function parseNamedEntry(label: string, value: unknown): ProgramEntry {
         return namedEntry(label, "buffer", config);
     }
 
-    if ("format" in value || "source" in value || Array.isArray(value.size) || value.size === "output") {
+    if (
+        "format" in value || "source" in value ||
+        Array.isArray(value.size) || isRecord(value.size) || value.size === "output"
+    ) {
         return namedEntry(label, "texture", parseWithSchema(TextureSchema, value, label));
     }
 
