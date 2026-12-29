@@ -584,6 +584,10 @@ export function parseShaderOptions(source: string): ShaderProgramOptions {
             rate = parseWithSchema(z.number().finite().min(0), value, '"commands".rate');
             continue;
         }
+        // JavaScript enumerates integer-like object keys numerically, not by source order.
+        if (/^(0|[1-9]\\d*)$/.test(label)) {
+            throw new Error('Command labels must be descriptive strings, not integer-like keys, so their JSON order remains unambiguous.');
+        }
         commands.push(parseCommand(label, value));
     }
 
