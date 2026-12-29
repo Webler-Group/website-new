@@ -43,6 +43,14 @@
         }
 
         for (const command of commands) {
+            if (command.kind === "computePass" && command.config.workgroups.some(value => typeof value === "string")) {
+                const reference = command.config.workgroups.find(value => typeof value === "string");
+                throw new Error(
+                    'Runtime value "' + reference +
+                    '" is not defined. Numeric input controls have not been added yet.'
+                );
+            }
+
             if (command.kind === "writeBuffer" && typeof command.config.data === "string" &&
                 command.config.data !== "$uniforms") {
                 throw new Error(
