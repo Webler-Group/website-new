@@ -80,7 +80,10 @@ export const TextureSchema = z.strictObject({
     mipLevelCount: PositiveIntegerSchema.optional(),
     sampleCount: z.union([z.literal(1), z.literal(4)]).optional(),
     source: TextureSourceSchema.optional()
-});
+}).refine(
+    texture => texture.size !== undefined || texture.source !== undefined,
+    { error: "A texture descriptor must define either 'size' or 'source'." }
+);
 
 export const CanvasSizeSchema = z.string().regex(
     /^\d+(?:\.\d+)?(?:px|%|vw|vh|vmin|vmax)$/,
@@ -109,7 +112,10 @@ export const SamplerSchema = z.strictObject({
         "not-equal", "greater-equal", "always"
     ]).optional(),
     maxAnisotropy: z.number().int().min(1).max(16).optional()
-});
+}).refine(
+    sampler => Object.values(sampler).some(value => value !== undefined),
+    { error: "A sampler descriptor must define at least one sampler property." }
+);
 
 export const ShaderStageSchema = z.strictObject({
     module: z.string().min(1),
@@ -324,4 +330,3 @@ export interface ShaderProgramOptions {
     entries: Record<string, ProgramEntry>;
     commandBuffer: NamedProgramEntry<"commandBuffer", CommandBufferConfig>;
 }
-
