@@ -7,6 +7,7 @@ interface WebOutputProps {
     cssSource: string;
     jsSource: string;
     tabOpen: boolean;
+    mapJsLocations?: boolean;
     consoleVisible?: boolean;
     hideConosole?: () => void;
     setLogsCount?: (setter: (prev: number) => number) => void;
@@ -510,7 +511,7 @@ const ConsoleRow = memo(({ entry, borderTop, onLocationClick }: { entry: Console
     }
 });
 
-const WebOutput = ({ source, cssSource, jsSource, tabOpen, consoleVisible, hideConosole, setLogsCount, onLocationClick }: WebOutputProps) => {
+const WebOutput = ({ source, cssSource, jsSource, tabOpen, mapJsLocations = true, consoleVisible, hideConosole, setLogsCount, onLocationClick }: WebOutputProps) => {
 
     const [consoleState, setConsoleState] = useState<ConsoleState>(EMPTY_CONSOLE);
     const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -650,7 +651,7 @@ const WebOutput = ({ source, cssSource, jsSource, tabOpen, consoleVisible, hideC
         // Tell the console script where the JS tab code sits in the document so
         // stack trace lines can be mapped back to JS tab lines. Placeholders are
         // replaced on the same line, so line numbers don't shift.
-        const jsIndex = jsSource.length > 0 ? output.lastIndexOf(jsSource) : -1;
+        const jsIndex = mapJsLocations && jsSource.length > 0 ? output.lastIndexOf(jsSource) : -1;
         if (jsIndex !== -1) {
             let startLine = 1;
             for (let i = 0; i < jsIndex; i++) {
