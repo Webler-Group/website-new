@@ -31,38 +31,18 @@
     }
 
     function assertExecutorSupportsProgram() {
-        for (const [name, entry] of Object.entries(entries)) {
-            if (entry.kind === "renderPipeline") {
-                if (entry.config.depthStencil) {
-                    throw new Error("Depth/stencil pipeline state is not supported by the current preview executor.");
-                }
-                if ((entry.config.multisample && entry.config.multisample.count || 1) !== 1) {
-                    throw new Error("Multisampled render pipelines are not supported by the current preview executor.");
-                }
-            }
+        for (const entry of Object.values(entries)) {
+            if (entry.kind !== "renderPipeline") continue;
 
-            if (entry.kind === "shaderModule" && entry.config.code.startsWith("$") && entry.config.code !== "$editor0") {
-                throw new Error(
-                    'Shader module "' + name + '" references an unavailable editor source "' +
-                    entry.config.code + '". Only "$editor0" is currently available.'
-                );
+            if (entry.config.depthStencil) {
+                throw new Error("Depth/stencil pipeline state is not supported by the current preview executor.");
             }
-
-            if (entry.kind === "texture" && entry.config.source && entry.config.source.type === "url" &&
-                (entry.config.sampleCount || 1) !== 1) {
-                throw new Error('Image-backed texture "' + name + '" must have sampleCount 1.');
+            if ((entry.config.multisample && entry.config.multisample.count || 1) !== 1) {
+                throw new Error("Multisampled render pipelines are not supported by the current preview executor.");
             }
         }
 
         for (const command of commands) {
-            if (command.kind === "computePass" && command.config.workgroups.some(value => typeof value === "string")) {
-                const reference = command.config.workgroups.find(value => typeof value === "string");
-                throw new Error(
-                    'Runtime value "' + reference +
-                    '" is not defined. Numeric input controls have not been added yet.'
-                );
-            }
-
             if (command.kind === "writeBuffer" && typeof command.config.data === "string" &&
                 command.config.data !== "$uniforms") {
                 throw new Error(
@@ -151,69 +131,26 @@
 
         const preferredFormat = navigator.gpu.getPreferredCanvasFormat();
         const presentationFormat = resolvePresentationFormat(preferredFormat);
-        validateResolvedAttachmentFormats(presentationFormat);
 
         function resolvePresentationFormat(preferredFormat) {
-            let format = canvasConfig.format || "$preferred";
-            const inferredFormats = new Set();
+            if (canvasConfig.format && canvasConfig.format !== "$preferred") {
+                return canvasConfig.format;
+            }
 
+            // Prefer the first explicit target for the presentation surface.
             for (const command of commands) {
                 if (command.kind !== "renderPass") continue;
                 const pipeline = entries[command.config.pipeline];
-                if (!pipeline || pipeline.kind !== "renderPipeline" || !pipeline.config.fragment ||
-                    !pipeline.config.fragment.targets) continue;
+                if (pipeline?.kind !== "renderPipeline" || !pipeline.config.fragment?.targets) continue;
 
-                command.config.attachments.forEach((attachment, index) => {
-                    if (entries[attachment.view] && entries[attachment.view].kind === "canvas") {
-                        const targetFormat = pipeline.config.fragment.targets[index] &&
-                            pipeline.config.fragment.targets[index].format;
-                        if (targetFormat && targetFormat !== "$presentation") inferredFormats.add(targetFormat);
-                    }
-                });
-            }
-
-            if (inferredFormats.size > 1) {
-                throw new Error("The preview canvas cannot use multiple fragment-target formats.");
-            }
-
-            if (inferredFormats.size === 1) {
-                const inferredFormat = Array.from(inferredFormats)[0];
-                if (format !== "$preferred" && format !== inferredFormat) {
-                    throw new Error("The pipeline target format must match the canvas format.");
+                for (const [index, attachment] of command.config.attachments.entries()) {
+                    if (entries[attachment.view]?.kind !== "canvas") continue;
+                    const targetFormat = pipeline.config.fragment.targets[index]?.format;
+                    if (targetFormat && targetFormat !== "$presentation") return targetFormat;
                 }
-                if (format === "$preferred") format = inferredFormat;
             }
 
-            return format === "$preferred" ? preferredFormat : format;
-        }
-
-        function validateResolvedAttachmentFormats(presentationFormat) {
-            for (const command of commands) {
-                if (command.kind !== "renderPass") continue;
-                const pipeline = entries[command.config.pipeline];
-                if (!pipeline || pipeline.kind !== "renderPipeline" || !pipeline.config.fragment ||
-                    !pipeline.config.fragment.targets) continue;
-
-                command.config.attachments.forEach((attachment, index) => {
-                    const target = entries[attachment.view];
-                    const actualFormat = target && target.kind === "canvas"
-                        ? presentationFormat
-                        : target && target.kind === "texture"
-                            ? (target.config.format || "rgba8unorm")
-                            : undefined;
-                    const targetConfig = pipeline.config.fragment.targets[index];
-                    if (!targetConfig || !actualFormat) return;
-                    const expectedFormat = targetConfig.format === "$presentation"
-                        ? presentationFormat
-                        : targetConfig.format;
-                    if (expectedFormat !== actualFormat) {
-                        throw new Error(
-                            'Attachment "' + attachment.view + '" has format "' + actualFormat +
-                            '", but pipeline "' + command.config.pipeline + '" expects "' + expectedFormat + '".'
-                        );
-                    }
-                });
-            }
+            return preferredFormat;
         }
 
         function flagsForUsage(names, constants, defaults) {
@@ -348,10 +285,6 @@
             });
 
             if (bitmap) {
-                if ((config.sampleCount || 1) !== 1) {
-                    texture.destroy();
-                    throw new Error('Image-backed texture "' + name + '" must have sampleCount 1.');
-                }
                 device.queue.copyExternalImageToTexture(
                     { source: bitmap },
                     { texture },
@@ -672,7 +605,7 @@
                         });
 
                         const draw = config.draw;
-                        if (typeof draw !== "number" && "indexCount" in draw) {
+                        if (config.indexBuffer) {
                             const index = config.indexBuffer;
                             pass.setIndexBuffer(
                                 buffers.get(index.buffer),
@@ -680,6 +613,9 @@
                                 index.offset || 0,
                                 index.size
                             );
+                        }
+
+                        if (typeof draw !== "number" && "indexCount" in draw) {
                             pass.drawIndexed(
                                 draw.indexCount,
                                 draw.instanceCount === undefined ? 1 : draw.instanceCount,

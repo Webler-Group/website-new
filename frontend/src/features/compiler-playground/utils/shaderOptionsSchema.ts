@@ -94,10 +94,7 @@ export const CanvasSchema = z.strictObject({
     size: CanvasSizeSchema.optional(),
     resolution_scale: z.union([z.literal(2), z.literal(1), z.literal(0.5), z.literal(0.25), z.literal(0.125)]).optional(),
     format: z.union([z.literal("$preferred"), TextureFormatSchema]).optional(),
-    usage: z.array(TextureUsageSchema).optional(),
-    dimension: z.enum(["1d", "2d", "3d"]).optional(),
-    mipLevelCount: PositiveIntegerSchema.optional(),
-    sampleCount: z.union([z.literal(1), z.literal(4)]).optional()
+    usage: z.array(TextureUsageSchema).optional()
 });
 
 export const SamplerSchema = z.strictObject({
@@ -184,7 +181,7 @@ export const ShaderModuleSchema = z.strictObject({
     code: z.string().min(1)
 });
 
-export const BindGroupSchema = z.strictObject({ layout: z.string().min(1).optional(), bindings: z.array(z.string().min(1)) });
+export const BindGroupSchema = z.strictObject({ bindings: z.array(z.string().min(1)) });
 
 export const ClearValueSchema = z.tuple([
     z.number().finite(),

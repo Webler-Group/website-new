@@ -32,8 +32,8 @@ Queue writes and copies are command-buffer commands too; they do not need a sepa
 - Objects with `vertex` or `compute` identify render or compute pipelines.
 - `topology` belongs directly to a render-pipeline descriptor.
 - Objects with `code` identify shader modules. `$editor0` references the first editor source; future editors will be exposed as `$editor1`, etc.
-- Bind groups use an object containing a `bindings` array and an optional `layout` pipeline reference. The order of `bindings` defines binding indexes; the order of bind-group references in a pass defines group indexes. No WGSL reflection is required to assign those indexes. When `layout` is omitted, the commands that use the bind group determine its pipeline; all uses must agree on the same pipeline and group index.
-- The Zod parser validates references and static relationships between entries: pipeline stages must reference shader modules, bind groups must reference valid resources and compatible pipeline uses, and commands must reference entries of the required kinds. It also checks statically knowable buffer ranges, usage requirements, attachment compatibility, and resource sizes. Parsed output adds runtime-only IDs, labels, and entry kinds; it does not add derived WebGPU settings.
+- Bind groups contain a `bindings` array. The order of `bindings` defines binding indexes; the order of bind-group references in a pass defines group indexes. The pipeline for a bind group is determined by the command that uses it; no separate `layout` property or WGSL reflection is required.
+- The Zod parser validates references needed by the options runtime: pipeline stages must reference shader modules, bind groups must reference supported resource kinds, and commands must reference entries of the expected kinds. It does not duplicate WebGPU validation of usage flags, buffer ranges, pipeline state, attachment compatibility, bind-group layouts, or draw ranges. Parsed output adds runtime-only IDs, labels, and entry kinds; it does not add derived WebGPU settings.
 
 ## Runtime references
 
@@ -54,7 +54,7 @@ The Zod transform derives IDs, labels, and entry kinds from keys and descriptor 
 
 The browser consumes the Zod-transformed program directly: its entries remain keyed by their JSON labels, and its single command buffer preserves JSON command order.
 
-Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. When a bind group declares `layout`, it must name the pipeline that uses it; otherwise, the command's pipeline identifies the layout. Its group index is inferred from its position in a pass's `bind` array. The order of resources in a bind group's `bindings` array defines the binding indexes. The Zod parser validates document structure, cross-entry references, and constraints that can be determined from the options alone. At runtime, the executor checks its own supported feature set and resolves browser-dependent values such as the preferred canvas format. Canvas size defaults to `100%`, resolution scale to `1`, and canvas format to `$preferred` when those properties are omitted.
+Preparation creates declared buffers, textures, samplers, shader modules, pipelines, and bind groups. A bind group's pipeline layout is obtained from the pipeline used by its first command; its group index is inferred from its position in that command's `bind` array. The order of resources in a bind group's `bindings` array defines binding indexes. WebGPU validates GPU state when objects are created and commands are encoded or submitted; those errors are surfaced by the preview runtime. The executor separately checks only features it does not implement and resolves browser-dependent values such as the preferred canvas format. Canvas size defaults to `100%`, resolution scale to `1`, and canvas format to `$preferred` when those properties are omitted.
 
 The executor currently implements:
 
@@ -67,7 +67,7 @@ The executor currently implements:
 
 Queue writes are queue operations rather than command-encoder operations. The executor therefore submits any pending encoder segment before issuing a queue write, then continues with a fresh encoder. This preserves the order authored in the command buffer without a separate encoder-manager class.
 
-The following schema features are recognized but not currently executed: depth/stencil render pipeline state, multisampled render pipelines, and numeric runtime references in workgroup dimensions. The executor reports these limitations when it prepares the program. The presentation canvas is single-sampled. Numeric arrays in `writeBuffer` are written as `f32`; buffer URLs are treated as raw bytes. Image URLs require browser CORS permission.
+The following schema features are recognized but not currently executed: depth/stencil render pipeline state and multisampled render pipelines. The executor reports these limitations when it prepares the program. The presentation canvas is single-sampled. Numeric arrays in `writeBuffer` are written as `f32`; buffer URLs are treated as raw bytes. Image URLs require browser CORS permission.
 
 ## Example
 
@@ -113,7 +113,6 @@ The following schema features are recognized but not currently executed: depth/s
     "usage": ["UNIFORM", "COPY_DST"]
   },
   "our bindings": {
-    "layout": "render0",
     "bindings": ["u"]
   },
   "canvas": {

@@ -288,7 +288,6 @@ console.log(message);
         "usage": ["UNIFORM", "COPY_DST"]
     },
     "our bindings": {
-        "layout": "render0",
         "bindings": ["u"]
     },
     "canvas": {
