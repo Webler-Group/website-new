@@ -42,7 +42,7 @@ const RuntimeReferenceSchema = z.string().regex(
 
 const PositiveIntegerSchema = z.number().int().positive();
 const NonNegativeIntegerSchema = z.number().int().min(0);
-const TextureFormatSchema = z.union([z.enum(TEXTURE_FORMATS), z.enum(["$preferred", "$presentation"])]);
+const TextureFormatSchema = z.enum(TEXTURE_FORMATS);
 const BufferUsageSchema = z.enum(BUFFER_USAGES);
 const TextureUsageSchema = z.enum(TEXTURE_USAGES);
 
@@ -90,7 +90,11 @@ const CanvasSizeSchema = z.string().regex(
 const CanvasSchema = z.strictObject({
     size: CanvasSizeSchema.optional(),
     resolution_scale: z.union([z.literal(2), z.literal(1), z.literal(0.5), z.literal(0.25), z.literal(0.125)]).optional(),
-    format: z.union([z.literal("$preferred"), TextureFormatSchema]).optional()
+    format: z.union([z.literal("$preferred"), TextureFormatSchema]).optional(),
+    usage: z.array(TextureUsageSchema).optional(),
+    dimension: z.enum(["1d", "2d", "3d"]).optional(),
+    mipLevelCount: PositiveIntegerSchema.optional(),
+    sampleCount: z.union([z.literal(1), z.literal(4)]).optional()
 });
 
 const SamplerSchema = z.strictObject({
@@ -700,7 +704,7 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
     if (
         !uniformBuffer ||
         uniformBuffer.kind !== "buffer" ||
-        uniformBuffer.config.size !== 64 ||
+        uniformBuffer.config.size < 64 ||
         !uniformBuffer.config.usage?.includes("UNIFORM") ||
         !uniformBuffer.config.usage?.includes("COPY_DST")
     ) {
@@ -719,6 +723,16 @@ export function createShaderExecutionPlan(program: ShaderProgramOptions): Shader
             'Add exactly one command with data: "$uniforms" and dst: "' + uniformBufferName +
             '" to update the built-in uniform buffer each frame.'
         );
+    }
+
+    const renderCommandIndex = program.commandBuffer.config.commands.findIndex(command => command.id === renderCommand.id);
+    const uniformWriteIndex = program.commandBuffer.config.commands.findIndex(command =>
+        command.kind === "writeBuffer" &&
+        command.config.dst === uniformBufferName &&
+        command.config.data === "$uniforms"
+    );
+    if (uniformWriteIndex < 0 || uniformWriteIndex > renderCommandIndex) {
+        throw new Error('The "$uniforms" write command must appear before the render command in command-buffer order.');
     }
 
     const unsupportedCommands = program.commandBuffer.config.commands.filter(command =>
